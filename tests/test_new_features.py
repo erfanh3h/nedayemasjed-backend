@@ -467,3 +467,50 @@ def test_backup_snapshot_create_list_download_restore_and_delete(client):
     assert deleted.status_code == 200
     after_del = client.get("/api/admin/system/backups", headers=headers).json()["items"]
     assert all(item["filename"] != filename for item in after_del)
+
+
+def test_form_file_archive_opt_in_with_name_and_category(client):
+    headers = _admin_headers(client)
+    raw_jpg = _make_large_photo_bytes("JPEG", size=(300, 200), quality=85)
+
+    # 1. Cover upload WITHOUT archive check -> NOT shown in public media archive
+    cov_private = client.post(
+        "/api/admin/upload-cover",
+        headers=headers,
+        files={"file": ("private_cover.jpg", raw_jpg, "image/jpeg")},
+        data={"category": "events", "title": "تصویر خصوصی رویداد", "is_public_gallery": "false"},
+    )
+    assert cov_private.status_code == 201, cov_private.text
+    assert cov_private.json()["is_public_gallery"] is False
+
+    # 2. Cover upload WITH archive check -> appears in public media archive under chosen name & category
+    cov_public = client.post(
+        "/api/admin/upload-cover",
+        headers=headers,
+        files={"file": ("public_cover.jpg", raw_jpg, "image/jpeg")},
+        data={"category": "basij", "title": "پوستر برنامه بسیج", "is_public_gallery": "true"},
+    )
+    assert cov_public.status_code == 201, cov_public.text
+    assert cov_public.json()["is_public_gallery"] is True
+
+    # 3. Attachment file upload WITH archive check -> appears in public media archive under chosen name & category
+    att_public = client.post(
+        "/api/admin/upload-file",
+        headers=headers,
+        files={"file": ("quran_notes.pdf", b"%PDF-1.4\n%test\n", "application/pdf")},
+        data={"category": "quran", "title": "جزوه جلسه قرآن", "is_public_gallery": "true"},
+    )
+    assert att_public.status_code == 201, att_public.text
+    assert att_public.json()["is_public_gallery"] is True
+
+    pub_all = client.get("/api/public/media").json()["items"]
+    pub_ids = {m["id"] for m in pub_all}
+    assert cov_private.json()["id"] not in pub_ids
+    assert cov_public.json()["id"] in pub_ids
+    assert att_public.json()["id"] in pub_ids
+
+    pub_quran = client.get("/api/public/media?category=quran").json()["items"]
+    assert any(m["id"] == att_public.json()["id"] and m["title"] == "جزوه جلسه قرآن" for m in pub_quran)
+
+    pub_basij = client.get("/api/public/media?category=basij").json()["items"]
+    assert any(m["id"] == cov_public.json()["id"] and m["title"] == "پوستر برنامه بسیج" for m in pub_basij)

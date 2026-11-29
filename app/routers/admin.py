@@ -532,6 +532,7 @@ async def upload_cover_image(
     file: UploadFile = File(...),
     category: str = Form(default="covers"),
     title: str = Form(default=""),
+    is_public_gallery: bool = Form(default=False),
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
@@ -553,10 +554,17 @@ async def upload_cover_image(
         title=title or "تصویر شاخص",
         category=category,
         description="آپلود مستقیم تصویر از فرم پنل مدیریت",
-        is_public_gallery=False,
+        is_public_gallery=is_public_gallery,
         uploaded_by=admin["username"],
     )
-    record_audit_log(db, admin, "upload_cover", "media", doc["id"], {"category": category, "url": doc["url"]})
+    record_audit_log(
+        db,
+        admin,
+        "upload_cover",
+        "media",
+        doc["id"],
+        {"category": category, "url": doc["url"], "is_public_gallery": is_public_gallery},
+    )
     return doc
 
 
