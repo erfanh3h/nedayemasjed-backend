@@ -274,3 +274,196 @@ def test_role_permissions_for_direct_form_cover_upload(client):
         data={"category": "youth"},
     )
     assert res.status_code == 201, res.text
+
+
+def test_expanded_categories_and_real_isolated_youth_basij_hubs(client):
+    headers = _admin_headers(client)
+
+    # Create category-specific events for Youth, Basij, and a general Ceremony event
+    y_evt = client.post(
+        "/api/admin/events",
+        headers=headers,
+        json={
+            "title": "دوره رباتیک نوجوانان",
+            "category": "youth",
+            "location": "کانون مسجد",
+            "start_at": "۱۴۰۵/۱۰/۰۱",
+            "status": "published",
+        },
+    )
+    assert y_evt.status_code == 201, y_evt.text
+
+    b_evt = client.post(
+        "/api/admin/events",
+        headers=headers,
+        json={
+            "title": "اردوی جهادی پایگاه بسیج",
+            "category": "basij",
+            "location": "حوزه بسیج",
+            "start_at": "۱۴۰۵/۱۰/۰۵",
+            "status": "published",
+        },
+    )
+    assert b_evt.status_code == 201, b_evt.text
+
+    g_evt = client.post(
+        "/api/admin/events",
+        headers=headers,
+        json={
+            "title": "مراسم عمومی دعا",
+            "category": "ceremony",
+            "location": "شبستان",
+            "start_at": "۱۴۰۵/۱۰/۰۸",
+            "status": "published",
+        },
+    )
+    assert g_evt.status_code == 201, g_evt.text
+
+    # Youth hub shows youth-category events and hides basij/global ceremony events
+    youth_hub = client.get("/api/public/youth").json()
+    youth_titles = {e["title"] for e in youth_hub["events"]}
+    assert "دوره رباتیک نوجوانان" in youth_titles
+    assert "اردوی جهادی پایگاه بسیج" not in youth_titles
+    assert "مراسم عمومی دعا" not in youth_titles
+
+    # Basij hub shows basij-category events, hides youth/ceremony, and does NOT leak global charity campaigns
+    basij_hub = client.get("/api/public/basij").json()
+    basij_titles = {e["title"] for e in basij_hub["events"]}
+    assert "اردوی جهادی پایگاه بسیج" in basij_titles
+    assert "دوره رباتیک نوجوانان" not in basij_titles
+    assert "مراسم عمومی دعا" not in basij_titles
+    assert basij_hub["campaigns"] == []
+
+    # Expanded post & media categories work
+    post_res = client.post(
+        "/api/admin/posts",
+        headers=headers,
+        json={"title": "خبر قرآنی", "content": "متن خبر قرآنی", "category": "quran", "is_published": True},
+    )
+    assert post_res.status_code == 201, post_res.text
+
+    raw_jpg = _make_large_photo_bytes("JPEG", size=(300, 200), quality=85)
+    med_res = client.post(
+        "/api/admin/media/upload",
+        headers=headers,
+        files={"file": ("report.jpg", raw_jpg, "image/jpeg")},
+        data={"title": "گزارش تصویری جدید", "category": "video_report", "is_public_gallery": "true"},
+    )
+    assert med_res.status_code == 201, med_res.text
+
+
+def test_real_post_view_counting_and_zero_initial_views(client):
+    headers = _admin_headers(client)
+
+    # Seeded posts must start at 0 views (no fake view counts)
+    seeded = client.get("/api/public/posts").json()["items"]
+    assert all(p["views_count"] == 0 for p in seeded)
+
+    post = client.post(
+        "/api/admin/posts",
+        headers=headers,
+        json={"title": "پست شمارش بازدید واقعی", "content": "متن تست", "category": "news", "is_published": True},
+    ).json()
+    assert post["views_count"] == 0
+
+    slug = post["slug"]
+    # First unique visitor increments views to 1
+    r1 = client.get(f"/api/public/posts/{slug}", headers={"X-Visitor-Id": "visitor-one"})
+    assert r1.status_code == 200
+    assert r1.json()["views_count"] == 1
+
+    # Same visitor refreshing same day does NOT inflate view count
+    r2 = client.get(f"/api/public/posts/{slug}", headers={"X-Visitor-Id": "visitor-one"})
+    assert r2.status_code == 200
+    assert r2.json()["views_count"] == 1
+
+    # Different visitor increments views to 2
+    r3 = client.get(f"/api/public/posts/{slug}", headers={"X-Visitor-Id": "visitor-two"})
+    assert r3.status_code == 200
+    assert r3.json()["views_count"] == 2
+
+
+def test_salavat_124000_goal_auto_reset_and_anonymous_global_khatm(client):
+    # Salavat starts at 0 with default goal 124,000
+    z0 = client.get("/api/public/zikr").json()
+    assert z0["count"] == 0
+    assert z0["goal"] == 124000
+    assert z0["completed_cycles"] == 0
+
+    # Bulk increments towards goal & overflow triggers auto-reset
+    for _ in range(123):
+        res = client.post("/api/public/zikr/increment?amount=1000")
+        assert res.status_code == 200
+    res_mid = client.post("/api/public/zikr/increment?amount=995").json()
+    assert res_mid["count"] == 123995
+    assert res_mid["just_completed"] is False
+
+    res_wrap = client.post("/api/public/zikr/increment?amount=10").json()
+    assert res_wrap["just_completed"] is True
+    assert res_wrap["count"] == 5
+    assert res_wrap["completed_cycles"] == 1
+    assert res_wrap["total_all_time"] == 124005
+
+    # Anonymous global Khatm-e-Quran pledge & automatic round completion
+    k0 = client.get("/api/public/khatm").json()
+    assert k0["round_number"] == 1
+    assert k0["covered_count"] == 0
+
+    k1 = client.post(
+        "/api/public/khatm/pledge",
+        json={"juz_numbers": [1, 2], "custom_reading": "سوره یاسین"},
+    )
+    assert k1.status_code == 200, k1.text
+    k1_data = k1.json()
+    assert k1_data["covered_count"] == 2
+    assert k1_data["total_pledges_count"] == 1
+    assert "سوره یاسین" in k1_data["recent_contributions"][0]["label"]
+    assert "full_name" not in k1_data["recent_contributions"][0]
+
+    # Finish remaining 28 Juz to trigger automatic completion & rollover to round 2
+    k2 = client.post(
+        "/api/public/khatm/pledge",
+        json={"juz_numbers": list(range(3, 31)), "custom_reading": ""},
+    ).json()
+    assert k2["just_completed_round"] is True
+    assert k2["completed_rounds"] == 1
+    assert k2["round_number"] == 2
+    assert k2["covered_count"] == 0
+
+
+def test_backup_snapshot_create_list_download_restore_and_delete(client):
+    headers = _admin_headers(client)
+
+    snap = client.post("/api/admin/system/backups?include_media=true", headers=headers)
+    assert snap.status_code == 201, snap.text
+    filename = snap.json()["filename"]
+    assert snap.json()["format"] == "zip"
+
+    listing = client.get("/api/admin/system/backups", headers=headers).json()["items"]
+    assert any(item["filename"] == filename for item in listing)
+
+    dl = client.get(f"/api/admin/system/backups/{filename}/download", headers=headers)
+    assert dl.status_code == 200
+
+    # Create extra post after snapshot, then restore snapshot in replace mode
+    temp_post = client.post(
+        "/api/admin/posts",
+        headers=headers,
+        json={"title": "مطلب موقت بعد از بکاپ", "content": "باید حذف شود", "category": "news", "is_published": True},
+    )
+    assert temp_post.status_code == 201
+    temp_slug = temp_post.json()["slug"]
+
+    restored = client.post(f"/api/admin/system/backups/{filename}/restore?mode=replace", headers=headers)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["restored_collections"] >= 1
+
+    # Post created after snapshot is gone after replace restore
+    gone = client.get(f"/api/public/posts/{temp_slug}")
+    assert gone.status_code == 404
+
+    # Snapshot can be deleted cleanly
+    deleted = client.delete(f"/api/admin/system/backups/{filename}", headers=headers)
+    assert deleted.status_code == 200
+    after_del = client.get("/api/admin/system/backups", headers=headers).json()["items"]
+    assert all(item["filename"] != filename for item in after_del)

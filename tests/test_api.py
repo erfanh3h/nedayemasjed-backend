@@ -51,35 +51,34 @@ def test_admin_can_customize_site_settings_dynamically(client):
 
 
 def test_public_user_register_otp_and_profile(client):
-    # Register
+    # Password login and /register endpoints are disabled (OTP-only auth)
     reg = client.post(
         "/api/auth/register",
-        json={
-            "full_name": "محمد رضایی",
-            "mobile": "۰۹۱۲۳۴۵۶۷۸۹",
-            "password": "secret123",
-        },
+        json={"full_name": "محمد رضایی", "mobile": "09123456789", "password": "secret123"},
     )
-    assert reg.status_code == 200, reg.text
-    token = reg.json()["access_token"]
-    assert reg.json()["user"]["mobile"] == "09123456789"
+    assert reg.status_code == 404
+
+    old_login = client.post("/api/auth/login", json={"mobile": "09123456789", "password": "secret123"})
+    assert old_login.status_code == 404
 
     # OTP flow (MongoDB-backed, constant 1234 until live SMS panel configured)
-    otp_req = client.post("/api/auth/otp/request", json={"mobile": "09120001122"})
+    otp_req = client.post("/api/auth/otp/request", json={"mobile": "۰۹۱۲۳۴۵۶۷۸۹"})
     assert otp_req.status_code == 200
     code = otp_req.json()["sandbox_code"]
     assert code == "1234"
 
     otp_verify = client.post(
         "/api/auth/otp/verify",
-        json={"mobile": "09120001122", "code": code, "full_name": "زهرا کریمی"},
+        json={"mobile": "۰۹۱۲۳۴۵۶۷۸۹", "code": code, "full_name": "زهرا کریمی"},
     )
-    assert otp_verify.status_code == 200
+    assert otp_verify.status_code == 200, otp_verify.text
+    token = otp_verify.json()["access_token"]
+    assert otp_verify.json()["user"]["mobile"] == "09123456789"
     assert otp_verify.json()["user"]["full_name"] == "زهرا کریمی"
 
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
-    assert me.json()["user"]["full_name"] == "محمد رضایی"
+    assert me.json()["user"]["full_name"] == "زهرا کریمی"
 
 
 def test_guest_vs_logged_in_event_registration(client):
@@ -90,11 +89,13 @@ def test_guest_vs_logged_in_event_registration(client):
     )
     assert auth_evt.status_code == 401
 
-    # 2. Logged-in user CAN register for requires_auth=True event
+    # 2. Logged-in user (via OTP) CAN register for requires_auth=True event
+    client.post("/api/auth/otp/request", json={"mobile": "09121112233"})
     user_reg = client.post(
-        "/api/auth/register",
-        json={"full_name": "علی حسینی", "mobile": "09121112233", "password": "password123"},
+        "/api/auth/otp/verify",
+        json={"mobile": "09121112233", "code": "1234", "full_name": "علی حسینی"},
     )
+    assert user_reg.status_code == 200, user_reg.text
     user_headers = {"Authorization": f"Bearer {user_reg.json()['access_token']}"}
     ok_evt = client.post(
         "/api/public/events/khadem-volunteer-team/register",
@@ -674,12 +675,11 @@ def test_daily_hadith_devotional_transparency_and_user_activity(client):
     ).json()
     client.post("/api/payments/verify", json={"authority": p2["authority"], "status": "OK"})
 
-    # Public transparency endpoint masks anonymous donor & mobile
+    # Public transparency endpoint returns aggregated metrics and intentionally omits personal payer details
     tr = client.get("/api/public/transparency").json()
     assert tr["summary"]["total_transactions_count"] >= 2
-    anon_rows = [row for row in tr["items"] if row["is_anonymous_public"]]
-    assert anon_rows and anon_rows[0]["display_name"] == "خیر گرامی (ناشناس)"
-    assert anon_rows[0]["masked_mobile"] == "محرمانه"
+    assert "items" not in tr
+    assert tr["summary"]["donations_total_toman"] >= 130000
 
     # Logged-in user fills Youth/Basij join form answers & views full personal logs
     client.post("/api/auth/otp/request", json={"mobile": "09127770011"})

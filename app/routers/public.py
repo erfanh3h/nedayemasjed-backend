@@ -3,7 +3,8 @@
 from datetime import timedelta
 import hashlib
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel, Field
 from pymongo.database import Database
 
 from app.core.database import get_db
@@ -152,7 +153,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
         )
     )
     daily_hadith = _select_daily_hadith(db)
-    zikr_doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
+    zikr_doc = _ensure_zikr_state(db, settings)
     return {
         "settings": settings,
         "header_highlights": header_highlights,
@@ -164,6 +165,8 @@ def public_home_bundle(db: Database = Depends(get_db)):
         "figures": figures,
         "daily_hadith": daily_hadith,
         "zikr_count": int(zikr_doc.get("count", 0)),
+        "zikr_goal": int(zikr_doc.get("goal", 124000)),
+        "zikr_completed_cycles": int(zikr_doc.get("completed_cycles", 0)),
     }
 
 
@@ -180,17 +183,21 @@ def get_public_youth_hub(category: Optional[str] = None, db: Database = Depends(
     if category:
         query["category"] = category
     programs = _clean_list(list(db.youth_programs.find(query).sort("order", 1)))
+    linked_slugs = [str(p.get("linked_event_slug") or "").strip() for p in programs if p.get("linked_event_slug")]
+    event_or: List[Dict[str, Any]] = [{"category": "youth"}]
+    if linked_slugs:
+        event_or.append({"slug": {"$in": linked_slugs}})
     youth_events = _clean_list(
         list(
-            db.events.find({"status": "published", "category": {"$in": ["camp", "class", "volunteer"]}})
+            db.events.find({"status": "published", "$or": event_or})
             .sort("created_at", -1)
-            .limit(6)
+            .limit(12)
         )
     )
     return {
         "config": {
             "enabled": settings.get("features", {}).get("youth_enabled", True),
-            "title": settings.get("features", {}).get("youth_title", "باشگاه نوجوانان"),
+            "title": settings.get("features", {}).get("youth_title", "باشگاه فرهنگی و معرفتی نوجوانان"),
             "subtitle": settings.get("features", {}).get("youth_subtitle", ""),
             "age_range": settings.get("features", {}).get("youth_age_range", "۱۲ تا ۱۸ سال"),
         },
@@ -206,15 +213,16 @@ def get_public_basij_hub(category: Optional[str] = None, db: Database = Depends(
     if category:
         query["category"] = category
     programs = _clean_list(list(db.basij_programs.find(query).sort("order", 1)))
+    linked_slugs = [str(p.get("linked_event_slug") or "").strip() for p in programs if p.get("linked_event_slug")]
+    event_or: List[Dict[str, Any]] = [{"category": "basij"}]
+    if linked_slugs:
+        event_or.append({"slug": {"$in": linked_slugs}})
     basij_events = _clean_list(
         list(
-            db.events.find({"status": "published", "category": {"$in": ["volunteer", "camp", "conference"]}})
+            db.events.find({"status": "published", "$or": event_or})
             .sort("created_at", -1)
-            .limit(6)
+            .limit(12)
         )
-    )
-    basij_campaigns = _clean_list(
-        list(db.campaigns.find({"is_active": True}).sort("created_at", -1).limit(3))
     )
     return {
         "config": {
@@ -224,7 +232,7 @@ def get_public_basij_hub(category: Optional[str] = None, db: Database = Depends(
         },
         "programs": programs,
         "events": basij_events,
-        "campaigns": basij_campaigns,
+        "campaigns": [],
     }
 
 
@@ -359,14 +367,35 @@ def list_public_posts(
 
 
 @router.get("/posts/{slug_or_id}")
-def get_public_post(slug_or_id: str, db: Database = Depends(get_db)):
+def get_public_post(slug_or_id: str, request: Request, db: Database = Depends(get_db)):
     post = db.posts.find_one(
         {"is_published": True, "$or": [{"slug": slug_or_id}, {"id": slug_or_id}]}
     )
     if not post:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="مطلب یافت نشد.")
-    db.posts.update_one({"id": post["id"]}, {"$inc": {"views_count": 1}})
-    post["views_count"] = int(post.get("views_count", 0)) + 1
+
+    visitor_id = (request.headers.get("x-visitor-id") or "").strip()
+    if not visitor_id:
+        client_host = request.client.host if request.client else "unknown"
+        ua = request.headers.get("user-agent", "")
+        visitor_id = hashlib.sha256(f"{client_host}:{ua}".encode("utf-8")).hexdigest()[:24]
+
+    day_key = (utc_now() + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d")
+    already_viewed = db.post_views.find_one(
+        {"post_id": post["id"], "visitor_id": visitor_id, "day": day_key}
+    )
+    if not already_viewed:
+        db.post_views.insert_one(
+            {
+                "post_id": post["id"],
+                "visitor_id": visitor_id,
+                "day": day_key,
+                "created_at": utc_now().isoformat(),
+            }
+        )
+        db.posts.update_one({"id": post["id"]}, {"$inc": {"views_count": 1}})
+        post["views_count"] = int(post.get("views_count", 0)) + 1
+
     post.pop("_id", None)
     return post
 
@@ -462,22 +491,174 @@ def list_public_media(
     return {"items": items}
 
 
+def _ensure_zikr_state(db: Database, settings: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    cfg = settings or get_site_settings(db, public_only=True)
+    goal = int(cfg.get("features", {}).get("zikr_goal", 124000) or 124000)
+    if goal <= 0:
+        goal = 124000
+    doc = db.zikr_stats.find_one({"key": "global_salavat"})
+    if not doc:
+        doc = {
+            "key": "global_salavat",
+            "count": 0,
+            "completed_cycles": 0,
+            "total_all_time": 0,
+            "updated_at": utc_now().isoformat(),
+        }
+        db.zikr_stats.insert_one(dict(doc))
+    count = int(doc.get("count", 0))
+    completed_cycles = int(doc.get("completed_cycles", 0))
+    total_all_time = int(doc.get("total_all_time", count))
+    return {
+        "count": count,
+        "goal": goal,
+        "completed_cycles": completed_cycles,
+        "total_all_time": total_all_time,
+    }
+
+
 @router.get("/zikr")
 def get_zikr_counter(db: Database = Depends(get_db)):
-    doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
-    return {"count": int(doc.get("count", 0))}
+    return _ensure_zikr_state(db)
 
 
 @router.post("/zikr/increment")
-def increment_zikr_counter(amount: int = Query(default=1, ge=1, le=100), db: Database = Depends(get_db)):
+def increment_zikr_counter(amount: int = Query(default=1, ge=1, le=5000), db: Database = Depends(get_db)):
     now = utc_now().isoformat()
+    state = _ensure_zikr_state(db)
+    goal = state["goal"]
+    new_count = state["count"] + amount
+    new_total = state["total_all_time"] + amount
+    just_completed = False
+    completed_cycles = state["completed_cycles"]
+
+    if new_count >= goal:
+        cycles_added = new_count // goal
+        completed_cycles += cycles_added
+        new_count = new_count % goal
+        just_completed = True
+
     db.zikr_stats.update_one(
         {"key": "global_salavat"},
-        {"$inc": {"count": amount}, "$set": {"updated_at": now}},
+        {
+            "$set": {
+                "count": new_count,
+                "completed_cycles": completed_cycles,
+                "total_all_time": new_total,
+                "updated_at": now,
+            }
+        },
         upsert=True,
     )
-    doc = db.zikr_stats.find_one({"key": "global_salavat"})
-    return {"count": int(doc.get("count", 0)) if doc else amount}
+    return {
+        "count": new_count,
+        "goal": goal,
+        "completed_cycles": completed_cycles,
+        "total_all_time": new_total,
+        "just_completed": just_completed,
+    }
+
+
+class KhatmPledgeRequest(BaseModel):
+    juz_numbers: List[int] = Field(default_factory=list, max_length=30)
+    custom_reading: str = Field(default="", max_length=120)
+
+
+def _get_khatm_summary(db: Database) -> Dict[str, Any]:
+    state = db.khatm_state.find_one({"key": "global_khatm"})
+    if not state:
+        state = {
+            "key": "global_khatm",
+            "round_number": 1,
+            "completed_rounds": 0,
+            "total_pledges_count": 0,
+            "juz_counts": {str(i): 0 for i in range(1, 31)},
+            "updated_at": utc_now().isoformat(),
+        }
+        db.khatm_state.insert_one(dict(state))
+
+    juz_counts = {str(i): int((state.get("juz_counts") or {}).get(str(i), 0)) for i in range(1, 31)}
+    covered_juzs = [i for i in range(1, 31) if juz_counts[str(i)] > 0]
+    recent_rows = list(
+        db.khatm_pledges.find({}, {"_id": 0, "id": 1, "round_number": 1, "label": 1, "juz_numbers": 1, "created_at": 1})
+        .sort("created_at", -1)
+        .limit(20)
+    )
+    return {
+        "round_number": int(state.get("round_number", 1)),
+        "completed_rounds": int(state.get("completed_rounds", 0)),
+        "total_pledges_count": int(state.get("total_pledges_count", 0)),
+        "juz_counts": juz_counts,
+        "covered_count": len(covered_juzs),
+        "remaining_juzs": [i for i in range(1, 31) if juz_counts[str(i)] == 0],
+        "recent_contributions": recent_rows,
+    }
+
+
+@router.get("/khatm")
+def get_global_khatm(db: Database = Depends(get_db)):
+    return _get_khatm_summary(db)
+
+
+@router.post("/khatm/pledge")
+def pledge_global_khatm(req: KhatmPledgeRequest, db: Database = Depends(get_db)):
+    valid_juz = sorted({j for j in req.juz_numbers if 1 <= j <= 30})
+    custom = req.custom_reading.strip()
+    if not valid_juz and not custom:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="لطفاً حداقل یک جزء یا بخش مورد نظر خود را برای تلاوت انتخاب کنید.",
+        )
+
+    summary = _get_khatm_summary(db)
+    round_num = summary["round_number"]
+    completed_rounds = summary["completed_rounds"]
+    total_pledges = summary["total_pledges_count"] + 1
+    juz_counts = dict(summary["juz_counts"])
+
+    for j in valid_juz:
+        juz_counts[str(j)] = juz_counts.get(str(j), 0) + 1
+
+    parts: List[str] = []
+    if valid_juz:
+        parts.append("جزء " + "، ".join(str(j) for j in valid_juz))
+    if custom:
+        parts.append(custom)
+    label = " · ".join(parts)
+
+    now = utc_now().isoformat()
+    db.khatm_pledges.insert_one(
+        {
+            "id": new_id("kht"),
+            "round_number": round_num,
+            "juz_numbers": valid_juz,
+            "label": label,
+            "created_at": now,
+        }
+    )
+
+    just_completed_round = all(juz_counts.get(str(i), 0) > 0 for i in range(1, 31))
+    if just_completed_round:
+        completed_rounds += 1
+        round_num += 1
+        juz_counts = {str(i): 0 for i in range(1, 31)}
+
+    db.khatm_state.update_one(
+        {"key": "global_khatm"},
+        {
+            "$set": {
+                "round_number": round_num,
+                "completed_rounds": completed_rounds,
+                "total_pledges_count": total_pledges,
+                "juz_counts": juz_counts,
+                "updated_at": now,
+            }
+        },
+        upsert=True,
+    )
+    out = _get_khatm_summary(db)
+    out["just_completed_round"] = just_completed_round
+    return out
 
 
 @router.get("/faqs")

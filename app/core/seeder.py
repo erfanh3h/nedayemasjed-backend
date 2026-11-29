@@ -51,7 +51,7 @@ def seed_initial_data(db: Database) -> None:
                 "is_pinned": True,
                 "is_published": True,
                 "show_in_header": True,
-                "views_count": 124,
+                "views_count": 0,
                 "created_at": now,
                 "updated_at": now,
             },
@@ -70,7 +70,7 @@ def seed_initial_data(db: Database) -> None:
                 "eitaa_message_url": "https://eitaa.com/nedayemasjed",
                 "is_pinned": False,
                 "is_published": True,
-                "views_count": 87,
+                "views_count": 0,
                 "created_at": now,
                 "updated_at": now,
             },
@@ -89,12 +89,22 @@ def seed_initial_data(db: Database) -> None:
                 "eitaa_message_url": "https://eitaa.com/nedayemasjed",
                 "is_pinned": False,
                 "is_published": True,
-                "views_count": 63,
+                "views_count": 0,
                 "created_at": now,
                 "updated_at": now,
             },
         ]
         db.posts.insert_many(starter_posts)
+    else:
+        # Clear legacy hardcoded fake seeded view counts if no real post_views exist for them
+        for fake_slug, fake_count in (
+            ("launch-nedayemasjed-portal", 124),
+            ("momenaneh-charity-report", 87),
+            ("thursday-night-spiritual-talks", 63),
+        ):
+            p = db.posts.find_one({"slug": fake_slug, "views_count": fake_count})
+            if p and db.post_views.count_documents({"post_id": p["id"]}) == 0:
+                db.posts.update_one({"id": p["id"]}, {"$set": {"views_count": 0}})
 
     # 4. Starter Events (demonstrating BOTH guest-allowed and login-required events!)
     if db.events.count_documents({}) == 0:
@@ -244,14 +254,22 @@ def seed_initial_data(db: Database) -> None:
     db.campaigns.update_many({"category": "charity"}, {"$set": {"category": "کمک مومنانه و خیریه"}})
     db.campaigns.update_many({"category": "construction"}, {"$set": {"category": "عمران و تجهیز مسجد"}})
 
-    # 7. Starter Zikr Counter
-    if not db.zikr_stats.find_one({"key": "global_salavat"}):
+    # 7. Starter Zikr Counter (real server-side count starting at 0)
+    zikr_existing = db.zikr_stats.find_one({"key": "global_salavat"})
+    if not zikr_existing:
         db.zikr_stats.insert_one(
             {
                 "key": "global_salavat",
-                "count": 3420,
+                "count": 0,
+                "completed_cycles": 0,
+                "total_all_time": 0,
                 "updated_at": now,
             }
+        )
+    elif zikr_existing.get("count") == 3420 and "total_all_time" not in zikr_existing:
+        db.zikr_stats.update_one(
+            {"key": "global_salavat"},
+            {"$set": {"count": 0, "completed_cycles": 0, "total_all_time": 0, "updated_at": now}},
         )
 
     # 7. Starter FAQs (پرسش و پاسخ)

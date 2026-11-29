@@ -96,7 +96,6 @@ class FeatureSettings(BaseModel):
     allow_guest_submissions: bool = True
     enable_user_registration: bool = True
     enable_otp_login: bool = True
-    enable_password_login: bool = True
     enable_direct_gateway: bool = False
     direct_gateway_note: str = "درگاه پرداخت مستقیم بانکی هنوز متصل نشده است (به‌زودی فعال می‌شود)"
     active_payment_gateway: Literal["sandbox", "zarinpal", "zibal"] = "sandbox"
@@ -112,7 +111,7 @@ class FeatureSettings(BaseModel):
     zikr_enabled: bool = True
     zikr_title: str = "صلوات‌شمار جمعی ندای مسجد"
     zikr_phrase: str = "اللّهُمَّ صَلِّ عَلَی مُحَمَّدٍ وَ آلِ مُحَمَّدٍ"
-    zikr_goal: int = 14000
+    zikr_goal: int = 124000
     quran_enabled: bool = True
     quran_translation: Literal["fa.makarem", "fa.ansarian"] = "fa.makarem"
     quran_default_surah: int = 1

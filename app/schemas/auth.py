@@ -6,32 +6,6 @@ from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import normalize_mobile
 
 
-class UserRegisterRequest(BaseModel):
-    full_name: str = Field(..., min_length=2, max_length=100)
-    mobile: str
-    password: str = Field(..., min_length=6, max_length=128)
-    email: Optional[str] = Field(default=None, max_length=120)
-    is_youth_member: bool = False
-    is_basij_member: bool = False
-    youth_track: Optional[str] = Field(default=None, max_length=100)
-    basij_unit: Optional[str] = Field(default=None, max_length=100)
-
-    @field_validator("mobile")
-    @classmethod
-    def validate_mobile(cls, v: str) -> str:
-        return normalize_mobile(v)
-
-
-class UserLoginRequest(BaseModel):
-    mobile: str
-    password: str = Field(..., min_length=1)
-
-    @field_validator("mobile")
-    @classmethod
-    def validate_mobile(cls, v: str) -> str:
-        return normalize_mobile(v)
-
-
 class OtpRequestSchema(BaseModel):
     mobile: str
 

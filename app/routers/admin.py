@@ -44,7 +44,7 @@ from app.schemas.payments import (
 from app.schemas.qa import FaqAdminUpsert
 from app.schemas.settings import SiteSettingsPatch
 from app.schemas.submissions import SubmissionUpdate
-from app.services import auth_service, event_service, media_service, payment_service, report_service
+from app.services import auth_service, backup_service, event_service, media_service, payment_service, report_service
 from app.services.audit_service import record_audit_log
 from app.services.settings_service import get_site_settings, update_site_settings
 
@@ -1280,28 +1280,111 @@ def export_json_backup(
     admin: Dict[str, Any] = Depends(require_permission("system.backup")),
     db: Database = Depends(get_db),
 ):
-    collections = [
-        "site_settings",
-        "posts",
-        "events",
-        "event_registrations",
-        "campaigns",
-        "payments",
-        "media_files",
-        "submissions",
-        "users",
-    ]
-    payload: Dict[str, Any] = {"exported_at": utc_now().isoformat(), "collections": {}}
-    for col in collections:
-        docs = _clean_docs(list(db[col].find({})))
-        if col == "users":
-            for d in docs:
-                d.pop("password_hash", None)
-        payload["collections"][col] = docs
-
+    payload = backup_service.build_backup_payload(db, created_by=admin["username"])
     record_audit_log(db, admin, "export_backup", "system", "backup")
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2, default=str),
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="nedayemasjed-backup.json"'},
     )
+
+
+@router.get("/system/backup.zip")
+def export_zip_backup(
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    db: Database = Depends(get_db),
+):
+    zip_bytes, _ = backup_service.build_zip_backup_bytes(db, created_by=admin["username"])
+    record_audit_log(db, admin, "export_zip_backup", "system", "backup.zip")
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="nedayemasjed-full-backup.zip"'},
+    )
+
+
+@router.get("/system/backups")
+def list_system_backups(
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+):
+    return {"items": backup_service.list_server_backups()}
+
+
+@router.post("/system/backups", status_code=status.HTTP_201_CREATED)
+def create_system_backup(
+    include_media: bool = Query(default=False),
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    db: Database = Depends(get_db),
+):
+    created = backup_service.create_server_backup(
+        db,
+        created_by=admin["username"],
+        include_media=include_media,
+    )
+    record_audit_log(
+        db,
+        admin,
+        "create_backup_snapshot",
+        "system",
+        created["filename"],
+        {"format": created["format"], "total_records": created["total_records"]},
+    )
+    return created
+
+
+@router.get("/system/backups/{filename}/download")
+def download_saved_backup(
+    filename: str,
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+):
+    path = backup_service.resolve_backup_file(filename)
+    media_type = "application/zip" if path.suffix.lower() == ".zip" else "application/json"
+    return Response(
+        content=path.read_bytes(),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{path.name}"'},
+    )
+
+
+@router.post("/system/backups/{filename}/restore")
+def restore_saved_backup(
+    filename: str,
+    mode: str = Query(default="replace"),
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    db: Database = Depends(get_db),
+):
+    restore_mode = "merge" if mode == "merge" else "replace"
+    path = backup_service.resolve_backup_file(filename)
+    result = backup_service.restore_backup_bytes(db, path.read_bytes(), path.name, mode=restore_mode)
+    record_audit_log(db, admin, "restore_backup_snapshot", "system", filename, result)
+    return result
+
+
+@router.post("/system/backups/restore")
+async def upload_and_restore_backup(
+    file: UploadFile = File(...),
+    mode: str = Form(default="replace"),
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    db: Database = Depends(get_db),
+):
+    restore_mode = "merge" if mode == "merge" else "replace"
+    raw = await file.read()
+    result = backup_service.restore_backup_bytes(
+        db,
+        raw,
+        file.filename or "backup.json",
+        mode=restore_mode,
+    )
+    record_audit_log(db, admin, "restore_uploaded_backup", "system", file.filename or "upload", result)
+    return result
+
+
+@router.delete("/system/backups/{filename}")
+def delete_saved_backup(
+    filename: str,
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    db: Database = Depends(get_db),
+):
+    backup_service.delete_server_backup(filename)
+    record_audit_log(db, admin, "delete_backup_snapshot", "system", filename)
+    return {"deleted": True}

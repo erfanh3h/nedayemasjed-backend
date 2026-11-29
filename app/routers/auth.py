@@ -9,9 +9,7 @@ from app.core.security import get_current_user, utc_now
 from app.schemas.auth import (
     OtpRequestSchema,
     OtpVerifySchema,
-    UserLoginRequest,
     UserProfileUpdate,
-    UserRegisterRequest,
 )
 from app.services import auth_service
 
@@ -22,16 +20,6 @@ def _strip_mongo_ids(docs):
     for d in docs:
         d.pop("_id", None)
     return docs
-
-
-@router.post("/register")
-def register(req: UserRegisterRequest, db: Database = Depends(get_db)):
-    return auth_service.register_public_user(db, req)
-
-
-@router.post("/login")
-def login(req: UserLoginRequest, db: Database = Depends(get_db)):
-    return auth_service.login_public_user(db, req)
 
 
 @router.post("/otp/request")

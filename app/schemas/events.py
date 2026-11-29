@@ -15,12 +15,26 @@ class CustomFieldSchema(BaseModel):
     placeholder: str = ""
 
 
+EventCategoryType = Literal[
+    "ceremony",
+    "class",
+    "volunteer",
+    "conference",
+    "camp",
+    "youth",
+    "basij",
+    "quran",
+    "charity",
+    "sports",
+]
+
+
 class EventCreate(BaseModel):
     title: str = Field(..., min_length=2, max_length=200)
     slug: Optional[str] = Field(default=None, max_length=220)
     summary: str = Field(default="", max_length=400)
     description: str = Field(default="")
-    category: Literal["ceremony", "class", "volunteer", "conference", "camp"] = "ceremony"
+    category: EventCategoryType = "ceremony"
     location: str = Field(default="صحن اصلی مسجد", max_length=200)
     start_at: str = Field(..., min_length=4, max_length=60)
     end_at: str = Field(default="", max_length=60)
@@ -41,7 +55,7 @@ class EventUpdate(BaseModel):
     slug: Optional[str] = None
     summary: Optional[str] = None
     description: Optional[str] = None
-    category: Optional[Literal["ceremony", "class", "volunteer", "conference", "camp"]] = None
+    category: Optional[EventCategoryType] = None
     location: Optional[str] = None
     start_at: Optional[str] = None
     end_at: Optional[str] = None

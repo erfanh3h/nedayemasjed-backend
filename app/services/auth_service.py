@@ -9,8 +9,6 @@ from app.core.security import create_access_token, hash_password, utc_now, verif
 from app.schemas.auth import (
     AdminCreateRequest,
     AdminUpdateRequest,
-    UserLoginRequest,
-    UserRegisterRequest,
 )
 from app.schemas.common import new_id
 from app.services.settings_service import get_site_settings
@@ -22,65 +20,6 @@ def _sanitize_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
     clean.pop("_id", None)
     clean.pop("password_hash", None)
     return clean
-
-
-def register_public_user(db: Database, req: UserRegisterRequest) -> Dict[str, Any]:
-    site_cfg = get_site_settings(db, public_only=False)
-    if not site_cfg.get("features", {}).get("enable_user_registration", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="ثبت‌نام کاربر جدید توسط مدیریت موقتاً غیرفعال شده است.",
-        )
-    if db.users.find_one({"mobile": req.mobile}):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="کاربری با این شماره موبایل قبلاً ثبت‌نام کرده است.",
-        )
-
-    now = utc_now().isoformat()
-    user_doc = {
-        "id": new_id("usr"),
-        "full_name": req.full_name.strip(),
-        "mobile": req.mobile,
-        "email": (req.email or "").strip() or None,
-        "password_hash": hash_password(req.password),
-        "role": "member",
-        "is_youth_member": bool(req.is_youth_member),
-        "is_basij_member": bool(req.is_basij_member),
-        "youth_track": (req.youth_track or "").strip() or None,
-        "basij_unit": (req.basij_unit or "").strip() or None,
-        "is_active": True,
-        "is_verified": True,
-        "created_at": now,
-        "updated_at": now,
-    }
-    db.users.insert_one(user_doc)
-    token = create_access_token(subject=user_doc["id"], actor_type="user", role="member")
-    return {"access_token": token, "token_type": "bearer", "user": _sanitize_doc(user_doc)}
-
-
-def login_public_user(db: Database, req: UserLoginRequest) -> Dict[str, Any]:
-    site_cfg = get_site_settings(db, public_only=False)
-    if not site_cfg.get("features", {}).get("enable_password_login", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="ورود با رمز عبور غیرفعال است. لطفاً از ورود با کد یک‌بارمصرف استفاده کنید.",
-        )
-
-    user = db.users.find_one({"mobile": req.mobile})
-    if not user or not verify_password(req.password, user.get("password_hash", "")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="شماره موبایل یا رمز عبور اشتباه است.",
-        )
-    if not user.get("is_active", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="حساب کاربری شما غیرفعال شده است.",
-        )
-
-    token = create_access_token(subject=user["id"], actor_type="user", role=user.get("role", "member"))
-    return {"access_token": token, "token_type": "bearer", "user": _sanitize_doc(user)}
 
 
 def request_otp(db: Database, mobile: str) -> Dict[str, Any]:
@@ -104,6 +43,12 @@ def verify_otp_and_login(
 
     user = db.users.find_one({"mobile": mobile})
     if not user:
+        site_cfg = get_site_settings(db, public_only=False)
+        if not site_cfg.get("features", {}).get("enable_user_registration", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="ثبت‌نام کاربر جدید توسط مدیریت موقتاً غیرفعال شده است.",
+            )
         display_name = (full_name or "").strip() or f"کاربر {mobile[-4:]}"
         user = {
             "id": new_id("usr"),
@@ -122,11 +67,19 @@ def verify_otp_and_login(
             "updated_at": now.isoformat(),
         }
         db.users.insert_one(user)
-    elif not user.get("is_active", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="حساب کاربری شما غیرفعال شده است.",
-        )
+    else:
+        if not user.get("is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="حساب کاربری شما غیرفعال شده است.",
+            )
+        clean_name = (full_name or "").strip()
+        if clean_name and str(user.get("full_name", "")).startswith("کاربر "):
+            db.users.update_one(
+                {"id": user["id"]},
+                {"$set": {"full_name": clean_name, "updated_at": now.isoformat()}},
+            )
+            user["full_name"] = clean_name
 
     token = create_access_token(subject=user["id"], actor_type="user", role=user.get("role", "member"))
     return {"access_token": token, "token_type": "bearer", "user": _sanitize_doc(user)}
