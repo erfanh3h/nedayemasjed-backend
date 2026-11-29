@@ -22,6 +22,8 @@ class HomeSectionItem(BaseModel):
         "quick_donations",
         "upcoming_events",
         "latest_news",
+        "mosque_figures",
+        "hadith_daily",
         "media_showcase",
         "zikr_counter",
         "qa_highlights",
@@ -68,6 +70,7 @@ class ThemeSettings(BaseModel):
 class ContactSettings(BaseModel):
     address: str = "مسجد جامع — پایگاه فرهنگی ندای مسجد"
     phone: str = "021-00000000"
+    mobile: str = "09120000000"
     email: str = "info@nedayemasjed.ir"
     eitaa_id: str = "@nedayemasjed"
     eitaa_channel_url: str = "https://eitaa.com/nedayemasjed"
@@ -106,6 +109,14 @@ class FeatureSettings(BaseModel):
     zikr_title: str = "صلوات‌شمار جمعی ندای مسجد"
     zikr_phrase: str = "اللّهُمَّ صَلِّ عَلَی مُحَمَّدٍ وَ آلِ مُحَمَّدٍ"
     zikr_goal: int = 14000
+    quran_enabled: bool = True
+    quran_translation: Literal["fa.makarem", "fa.ansarian"] = "fa.makarem"
+    quran_default_surah: int = 1
+    quran_show_audio: bool = True
+    youth_enabled: bool = True
+    youth_title: str = "باشگاه فرهنگی و معرفتی نوجوانان"
+    youth_subtitle: str = "برنامه‌های ویژه نوجوانان و جوانان مسجد — اردو، حلقه معرفت، مهارت‌آموزی و خادمی"
+    youth_age_range: str = "۱۲ تا ۱۸ سال"
 
 
 class SiteSettingsPayload(BaseModel):

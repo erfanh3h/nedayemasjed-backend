@@ -282,3 +282,130 @@ def seed_initial_data(db: Database) -> None:
                 },
             ]
         )
+
+    # 8. Starter Mosque Figures (چهره‌های شاخص و مسئولین مسجد)
+    if db.mosque_figures.count_documents({}) == 0:
+        db.mosque_figures.insert_many(
+            [
+                {
+                    "id": new_id("fig"),
+                    "full_name": "حجت‌الاسلام والمسلمین حاج آقا محمدی",
+                    "role_title": "امام جماعت مسجد",
+                    "bio": "پاسخگویی به مسائل شرعی، مشاوره خانواده و اقامه نمازهای یومیه",
+                    "photo_url": "",
+                    "phone": "021-00000001",
+                    "mobile": "09120000001",
+                    "eitaa_id": "",
+                    "office_hours": "همه‌روزه پس از نماز مغرب و عشا",
+                    "is_active": True,
+                    "show_on_home": True,
+                    "order": 1,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("fig"),
+                    "full_name": "حاج علی اکبری",
+                    "role_title": "مسئول هیئت امنا و امور خیر",
+                    "bio": "هماهنگی برنامه‌های عمرانی، کمک مومنانه و امور اداری مسجد",
+                    "photo_url": "",
+                    "phone": "021-00000002",
+                    "mobile": "09120000002",
+                    "eitaa_id": "",
+                    "office_hours": "شنبه تا چهارشنبه ساعت ۱۶ الی ۲۰",
+                    "is_active": True,
+                    "show_on_home": True,
+                    "order": 2,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("fig"),
+                    "full_name": "مهدی حسینی",
+                    "role_title": "مسئول کانون فرهنگی و نوجوانان",
+                    "bio": "برنامه‌ریزی حلقه‌های معرفت، اردوهای نوجوانان و تیم رسانه",
+                    "photo_url": "",
+                    "phone": "",
+                    "mobile": "09120000003",
+                    "eitaa_id": "",
+                    "office_hours": "پنج‌شنبه‌ها و جمعه‌ها",
+                    "is_active": True,
+                    "show_on_home": True,
+                    "order": 3,
+                    "created_at": now,
+                },
+            ]
+        )
+
+    # 9. Starter Youth Programs (نوجوانان)
+    if db.youth_programs.count_documents({}) == 0:
+        db.youth_programs.insert_many(
+            [
+                {
+                    "id": new_id("yth"),
+                    "title": "حلقه معرفت و گپ‌وگفت نوجوانانه",
+                    "category": "معرفتی و قرآنی",
+                    "description": "نشست صمیمی هفتگی ویژه نوجوانان همراه با مباحث اعتقادی، شبهه‌شناسی و پذیرایی",
+                    "schedule": "پنج‌شنبه‌ها ساعت ۱۷:۰۰",
+                    "mentor_name": "حجت‌الاسلام کریمی",
+                    "badge": "هفتگی",
+                    "cover_image_url": "",
+                    "action_label": "مشاهده رویدادها",
+                    "action_url": "/events",
+                    "is_active": True,
+                    "order": 1,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("yth"),
+                    "title": "لیگ ورزشی و اردوهای جهادی و تفریحی",
+                    "category": "ورزشی و اردو",
+                    "description": "مسابقات فوتسال، پینگ‌پنگ و اردوهای زیارتی-تفریحی ویژه اعضای کانون نوجوانان",
+                    "schedule": "جمعه‌ها صبح",
+                    "mentor_name": "برادر رضایی",
+                    "badge": "ورزشی",
+                    "cover_image_url": "",
+                    "action_label": "ثبت‌نام اردو",
+                    "action_url": "/events",
+                    "is_active": True,
+                    "order": 2,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("yth"),
+                    "title": "تیم رسانه، تدوین و خبرنگاری نوجوانان",
+                    "category": "مهارت‌آموزی",
+                    "description": "آموزش رایگان عکاسی، تدوین موبایلی و تولید محتوا برای پوشش مراسمات مسجد",
+                    "schedule": "شنبه‌ها ساعت ۱۸:۰۰",
+                    "mentor_name": "تیم رسانه مسجد",
+                    "badge": "مهارتی",
+                    "cover_image_url": "",
+                    "action_label": "اعلام آمادگی همکاری",
+                    "action_url": "/contact",
+                    "is_active": True,
+                    "order": 3,
+                    "created_at": now,
+                },
+            ]
+        )
+
+    # 10. Starter Daily Hadiths
+    if db.hadiths.count_documents({}) == 0:
+        db.hadiths.insert_many(
+            [
+                {
+                    "id": new_id("had"),
+                    "text_ar": "مَنْ أَصْلَحَ مَا بَيْنَهُ وَبَيْنَ اللَّهِ أَصْلَحَ اللَّهُ مَا بَيْنَهُ وَبَيْنَ النَّاسِ",
+                    "text_fa": "هر کس رابطه خود را با خدا اصلاح کند، خداوند رابطه او را با مردم اصلاح می‌نماید.",
+                    "source": "امیرالمؤمنین امام علی (ع) — نهج‌البلاغه، حکمت ۸۹",
+                    "is_active": True,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("had"),
+                    "text_ar": "اَلْمَسْجِدُ بَيْتُ كُلِّ تَقِيٍّ",
+                    "text_fa": "مسجد خانه هر انسان پرهیزگار است.",
+                    "source": "رسول اکرم (ص) — میزان‌الحکمه",
+                    "is_active": True,
+                    "created_at": now,
+                },
+            ]
+        )

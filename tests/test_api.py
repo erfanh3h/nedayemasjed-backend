@@ -363,3 +363,77 @@ def test_event_attachment_header_highlights_zikr_and_faqs(client):
     assert ask.status_code == 200
 
 
+def test_figures_youth_quran_hadiths_and_contact_mobile(client):
+    headers = _admin_headers(client)
+
+    # Contact address, phone, mobile editable from admin
+    upd = client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={
+            "contact": {
+                "address": "قم، خیابان انقلاب، مسجد جامع",
+                "phone": "025-37701234",
+                "mobile": "09127778899",
+                "email": "info@masjed.ir",
+                "eitaa_id": "@nedayemasjed",
+                "eitaa_channel_url": "https://eitaa.com/nedayemasjed",
+                "footer_text": "مسجد جامع",
+            }
+        },
+    )
+    assert upd.status_code == 200
+    pub_cfg = client.get("/api/public/settings").json()
+    assert pub_cfg["contact"]["mobile"] == "09127778899"
+    assert pub_cfg["contact"]["address"] == "قم، خیابان انقلاب، مسجد جامع"
+
+    # Mosque Figures CRUD
+    fig = client.post(
+        "/api/admin/figures",
+        headers=headers,
+        json={
+            "full_name": "حاج آقا رضوی",
+            "role_title": "امام جماعت",
+            "mobile": "09121112233",
+            "office_hours": "بعد از نماز مغرب",
+            "is_active": True,
+            "show_on_home": True,
+            "order": 1,
+        },
+    )
+    assert fig.status_code == 201
+    figs = client.get("/api/public/figures").json()["items"]
+    assert any(f["full_name"] == "حاج آقا رضوی" for f in figs)
+
+    # Youth hub CRUD
+    yth = client.post(
+        "/api/admin/youth",
+        headers=headers,
+        json={
+            "title": "مسابقات تنیس روی میز نوجوانان",
+            "category": "ورزشی و اردو",
+            "schedule": "جمعه‌ها ساعت ۱۶",
+            "is_active": True,
+            "order": 1,
+        },
+    )
+    assert yth.status_code == 201
+    youth_pub = client.get("/api/public/youth").json()
+    assert any(p["title"] == "مسابقات تنیس روی میز نوجوانان" for p in youth_pub["programs"])
+
+    # Quran reader endpoint (cached or offline fallback)
+    surahs = client.get("/api/public/quran/surahs").json()["items"]
+    assert len(surahs) >= 10
+    fatiha = client.get("/api/public/quran/surah/1").json()
+    assert len(fatiha["ayahs"]) == 7
+
+    # Hadith CRUD
+    had = client.post(
+        "/api/admin/hadiths",
+        headers=headers,
+        json={"text_fa": "مسجد خانه هر پرهیزگار است", "source": "پیامبر اکرم (ص)", "is_active": True},
+    )
+    assert had.status_code == 201
+
+
+

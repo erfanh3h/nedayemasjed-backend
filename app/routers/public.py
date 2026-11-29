@@ -10,7 +10,7 @@ from app.schemas.common import new_id
 from app.schemas.events import EventRegistrationRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
-from app.services import event_service, resolve_actor
+from app.services import event_service, quran_service, resolve_actor
 from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
@@ -115,6 +115,15 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(6)
         )
     )
+    figures = _clean_list(
+        list(
+            db.mosque_figures.find({"is_active": True, "show_on_home": True})
+            .sort("order", 1)
+            .limit(8)
+        )
+    )
+    hadiths = _clean_list(list(db.hadiths.find({"is_active": True}).sort("created_at", -1).limit(5)))
+    daily_hadith = hadiths[0] if hadiths else None
     zikr_doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
     return {
         "settings": settings,
@@ -124,8 +133,66 @@ def public_home_bundle(db: Database = Depends(get_db)):
         "campaigns": campaigns,
         "media": media,
         "faqs": faqs,
+        "figures": figures,
+        "daily_hadith": daily_hadith,
         "zikr_count": int(zikr_doc.get("count", 0)),
     }
+
+
+@router.get("/figures")
+def list_public_figures(db: Database = Depends(get_db)):
+    items = _clean_list(list(db.mosque_figures.find({"is_active": True}).sort("order", 1)))
+    return {"items": items}
+
+
+@router.get("/youth")
+def get_public_youth_hub(category: Optional[str] = None, db: Database = Depends(get_db)):
+    settings = get_site_settings(db, public_only=True)
+    query: Dict[str, Any] = {"is_active": True}
+    if category:
+        query["category"] = category
+    programs = _clean_list(list(db.youth_programs.find(query).sort("order", 1)))
+    youth_events = _clean_list(
+        list(
+            db.events.find({"status": "published", "category": {"$in": ["camp", "class", "volunteer"]}})
+            .sort("created_at", -1)
+            .limit(6)
+        )
+    )
+    return {
+        "config": {
+            "enabled": settings.get("features", {}).get("youth_enabled", True),
+            "title": settings.get("features", {}).get("youth_title", "باشگاه نوجوانان"),
+            "subtitle": settings.get("features", {}).get("youth_subtitle", ""),
+            "age_range": settings.get("features", {}).get("youth_age_range", "۱۲ تا ۱۸ سال"),
+        },
+        "programs": programs,
+        "events": youth_events,
+    }
+
+
+@router.get("/quran/surahs")
+def list_quran_surahs(db: Database = Depends(get_db)):
+    return {"items": quran_service.list_surahs_meta(db)}
+
+
+@router.get("/quran/surah/{surah_number}")
+def get_quran_surah(
+    surah_number: int,
+    edition: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
+    if surah_number < 1 or surah_number > 114:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره سوره باید بین ۱ تا ۱۱۴ باشد.")
+    settings = get_site_settings(db, public_only=True)
+    selected_ed = edition or settings.get("features", {}).get("quran_translation", "fa.makarem")
+    return quran_service.get_surah_with_translation(db, surah_number, selected_ed)
+
+
+@router.get("/hadiths")
+def list_public_hadiths(db: Database = Depends(get_db)):
+    items = _clean_list(list(db.hadiths.find({"is_active": True}).sort("created_at", -1)))
+    return {"items": items}
 
 
 @router.post("/uploads/attachment")

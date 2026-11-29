@@ -24,6 +24,7 @@ from app.schemas.auth import (
     ChangePasswordRequest,
 )
 from app.schemas.common import new_id, slugify_text
+from app.schemas.community import HadithUpsert, MosqueFigureUpsert, YouthProgramUpsert
 from app.schemas.content import PostCreate, PostUpdate
 from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
 from app.schemas.media import MediaUpdateRequest
@@ -604,6 +605,160 @@ def delete_admin_faq(
     if res.deleted_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پرسش یافت نشد.")
     record_audit_log(db, admin, "delete_faq", "faq", faq_id)
+    return {"deleted": True}
+
+
+# ----------------- Mosque Figures (چهره‌های شاخص مسجد) -----------------
+
+
+@router.get("/figures")
+def list_admin_figures(
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.mosque_figures.find({}).sort("order", 1)))
+    return {"items": items}
+
+
+@router.post("/figures", status_code=status.HTTP_201_CREATED)
+def create_admin_figure(
+    req: MosqueFigureUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("fig")
+    doc["created_at"] = utc_now().isoformat()
+    db.mosque_figures.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_figure", "figure", doc["id"], {"name": doc["full_name"]})
+    return doc
+
+
+@router.put("/figures/{figure_id}")
+def update_admin_figure(
+    figure_id: str,
+    req: MosqueFigureUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    if not db.mosque_figures.find_one({"id": figure_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شخصیت یافت نشد.")
+    db.mosque_figures.update_one({"id": figure_id}, {"$set": req.model_dump()})
+    updated = db.mosque_figures.find_one({"id": figure_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_figure", "figure", figure_id)
+    return updated
+
+
+@router.delete("/figures/{figure_id}")
+def delete_admin_figure(
+    figure_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.mosque_figures.delete_one({"id": figure_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شخصیت یافت نشد.")
+    record_audit_log(db, admin, "delete_figure", "figure", figure_id)
+    return {"deleted": True}
+
+
+# ----------------- Youth Hub Programs (نوجوانان) -----------------
+
+
+@router.get("/youth")
+def list_admin_youth_programs(
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.youth_programs.find({}).sort("order", 1)))
+    return {"items": items}
+
+
+@router.post("/youth", status_code=status.HTTP_201_CREATED)
+def create_admin_youth_program(
+    req: YouthProgramUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("yth")
+    doc["created_at"] = utc_now().isoformat()
+    db.youth_programs.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_youth_program", "youth", doc["id"], {"title": doc["title"]})
+    return doc
+
+
+@router.put("/youth/{program_id}")
+def update_admin_youth_program(
+    program_id: str,
+    req: YouthProgramUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    if not db.youth_programs.find_one({"id": program_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه نوجوانان یافت نشد.")
+    db.youth_programs.update_one({"id": program_id}, {"$set": req.model_dump()})
+    updated = db.youth_programs.find_one({"id": program_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_youth_program", "youth", program_id)
+    return updated
+
+
+@router.delete("/youth/{program_id}")
+def delete_admin_youth_program(
+    program_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.youth_programs.delete_one({"id": program_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه نوجوانان یافت نشد.")
+    record_audit_log(db, admin, "delete_youth_program", "youth", program_id)
+    return {"deleted": True}
+
+
+# ----------------- Daily Hadiths (کلام نور / حدیث روز) -----------------
+
+
+@router.get("/hadiths")
+def list_admin_hadiths(
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.hadiths.find({}).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/hadiths", status_code=status.HTTP_201_CREATED)
+def create_admin_hadith(
+    req: HadithUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("had")
+    doc["created_at"] = utc_now().isoformat()
+    db.hadiths.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_hadith", "hadith", doc["id"])
+    return doc
+
+
+@router.delete("/hadiths/{hadith_id}")
+def delete_admin_hadith(
+    hadith_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.hadiths.delete_one({"id": hadith_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="حدیث یافت نشد.")
+    record_audit_log(db, admin, "delete_hadith", "hadith", hadith_id)
     return {"deleted": True}
 
 

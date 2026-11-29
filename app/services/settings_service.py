@@ -23,20 +23,22 @@ def default_site_settings() -> Dict[str, Any]:
             NavLinkItem(id="nav_news", label="اخبار و اطلاعیه‌ها", path="/news", visible=True, order=2),
             NavLinkItem(id="nav_events", label="رویدادها و مراسمات", path="/events", visible=True, order=3),
             NavLinkItem(id="nav_donations", label="نذورات و حمایت", path="/donations", visible=True, order=4),
-            NavLinkItem(id="nav_media", label="آرشیو رسانه", path="/media", visible=True, order=5),
-            NavLinkItem(id="nav_qa", label="پرسش و پاسخ", path="/qa", visible=True, order=6),
-            NavLinkItem(id="nav_contact", label="ارتباط و پیگیری", path="/contact", visible=True, order=7),
+            NavLinkItem(id="nav_quran", label="قرآن و ادعیه", path="/quran", visible=True, order=5),
+            NavLinkItem(id="nav_media", label="آرشیو رسانه", path="/media", visible=True, order=6),
+            NavLinkItem(id="nav_qa", label="پرسش و پاسخ", path="/qa", visible=True, order=7),
+            NavLinkItem(id="nav_contact", label="ارتباط و پیگیری", path="/contact", visible=True, order=8),
         ],
         home_sections=[
             HomeSectionItem(id="sec_hero", type="hero", title="ندای مسجد", subtitle="", enabled=True, order=1, limit=1),
             HomeSectionItem(id="sec_prayer", type="prayer_times", title="اوقات شرعی امروز", subtitle="", enabled=True, order=2, limit=1),
-            HomeSectionItem(id="sec_donations", type="quick_donations", title="پویش‌ها و نذورات مردمی", subtitle="مشارکت در امور خیر و عمران مسجد", enabled=True, order=3, limit=3),
-            HomeSectionItem(id="sec_events", type="upcoming_events", title="رویدادها و مراسمات پیش‌رو", subtitle="ثبت‌نام آسان برای اعضا و مهمانان", enabled=True, order=4, limit=4),
-            HomeSectionItem(id="sec_news", type="latest_news", title="تازه‌ترین اخبار ندای مسجد", subtitle="بازتاب فعالیت‌های فرهنگی و اجتماعی", enabled=True, order=5, limit=6),
-            HomeSectionItem(id="sec_zikr", type="zikr_counter", title="صلوات‌شمار جمعی", subtitle="همراهی در ذکر جمعی نمازگزاران و همراهان کانال", enabled=True, order=6, limit=1),
-            HomeSectionItem(id="sec_qa", type="qa_highlights", title="پرسش و پاسخ شرعی و فرهنگی", subtitle="پاسخ به سوالات متداول و ارسال پرسش جدید", enabled=True, order=7, limit=4),
-            HomeSectionItem(id="sec_media", type="media_showcase", title="آرشیو صوت، تصویر و سخنرانی", subtitle="برگزیده فایل‌های رسانه‌ای مسجد", enabled=True, order=8, limit=4),
-            HomeSectionItem(id="sec_eitaa", type="eitaa_banner", title="کانال رسمی ندای مسجد در ایتا", subtitle="برای دریافت سریع‌ترین اطلاعیه‌ها به @nedayemasjed بپیوندید", enabled=True, order=9, limit=1),
+            HomeSectionItem(id="sec_hadith", type="hadith_daily", title="کلام نور (حدیث روز)", subtitle="", enabled=True, order=3, limit=1),
+            HomeSectionItem(id="sec_donations", type="quick_donations", title="پویش‌ها و نذورات مردمی", subtitle="مشارکت در امور خیر و عمران مسجد", enabled=True, order=4, limit=3),
+            HomeSectionItem(id="sec_events", type="upcoming_events", title="رویدادها و مراسمات پیش‌رو", subtitle="ثبت‌نام آسان برای اعضا و مهمانان", enabled=True, order=5, limit=4),
+            HomeSectionItem(id="sec_news", type="latest_news", title="تازه‌ترین اخبار ندای مسجد", subtitle="بازتاب فعالیت‌های فرهنگی و اجتماعی", enabled=True, order=6, limit=6),
+            HomeSectionItem(id="sec_figures", type="mosque_figures", title="امام جماعت، هیئت امنا و مسئولین مسجد", subtitle="جهت ارتباط مستقیم و هماهنگی برنامه‌ها", enabled=True, order=7, limit=6),
+            HomeSectionItem(id="sec_zikr", type="zikr_counter", title="صلوات‌شمار جمعی", subtitle="همراهی در ذکر جمعی نمازگزاران", enabled=True, order=8, limit=1),
+            HomeSectionItem(id="sec_qa", type="qa_highlights", title="پرسش و پاسخ شرعی و فرهنگی", subtitle="پاسخ به سوالات متداول و ارسال پرسش جدید", enabled=True, order=9, limit=4),
+            HomeSectionItem(id="sec_media", type="media_showcase", title="آرشیو صوت، تصویر و سخنرانی", subtitle="برگزیده فایل‌های رسانه‌ای مسجد", enabled=True, order=10, limit=4),
         ],
         campaign_categories=[
             CampaignCategoryItem(id="cat_1", label="کمک مومنانه و خیریه", order=1),
@@ -65,8 +67,20 @@ def _merge_defaults(doc: Dict[str, Any]) -> Dict[str, Any]:
     merged_features.update(doc.get("features") or {})
     doc["features"] = merged_features
 
-    # Ensure newly introduced homepage sections (zikr_counter, qa_highlights) appear in older DBs
-    existing_sections = list(doc.get("home_sections") or [])
+    merged_contact = dict(defaults["contact"])
+    merged_contact.update(doc.get("contact") or {})
+    doc["contact"] = merged_contact
+
+    # Ensure /quran nav link is present if not yet added
+    navs = list(doc.get("navigation_links") or [])
+    if not any(n.get("path") == "/quran" for n in navs):
+        quran_nav = next((n for n in defaults["navigation_links"] if n["path"] == "/quran"), None)
+        if quran_nav:
+            navs.append(quran_nav)
+    doc["navigation_links"] = navs
+
+    # Ensure newly introduced sections exist and remove deprecated eitaa_banner from home
+    existing_sections = [s for s in (doc.get("home_sections") or []) if s.get("type") != "eitaa_banner"]
     existing_types = {s.get("type") for s in existing_sections}
     for def_sec in defaults["home_sections"]:
         if def_sec["type"] not in existing_types:
