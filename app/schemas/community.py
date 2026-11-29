@@ -1,7 +1,9 @@
-"""Schemas for mosque figures, youth hub programs, and daily hadiths."""
+"""Schemas for mosque figures, youth hub, Basij programs, program enrollments, and daily hadiths."""
 
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.common import normalize_mobile
 
 
 class MosqueFigureUpsert(BaseModel):
@@ -20,16 +22,46 @@ class MosqueFigureUpsert(BaseModel):
 
 class YouthProgramUpsert(BaseModel):
     title: str = Field(..., min_length=2, max_length=160)
-    category: str = Field(default="حلقه معرفت", min_length=1, max_length=60)
+    category: str = Field(default="معرفتی و قرآنی", min_length=1, max_length=60)
     description: str = Field(default="", max_length=800)
     schedule: str = Field(default="", max_length=150)
     mentor_name: str = Field(default="", max_length=100)
     badge: str = Field(default="نوجوانان", max_length=40)
     cover_image_url: str = Field(default="", max_length=300)
-    action_label: str = Field(default="مشاهده و ثبت‌نام", max_length=60)
-    action_url: str = Field(default="/events", max_length=250)
+    action_label: str = Field(default="اعلام آمادگی / ثبت‌نام", max_length=60)
+    action_url: str = Field(default="", max_length=250)
+    linked_event_slug: str = Field(default="", max_length=220)
     is_active: bool = True
     order: int = 0
+
+
+class BasijProgramUpsert(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    category: str = Field(default="حلقه صالحین", min_length=1, max_length=60)
+    description: str = Field(default="", max_length=800)
+    schedule: str = Field(default="", max_length=150)
+    coordinator_name: str = Field(default="", max_length=100)
+    badge: str = Field(default="بسیج", max_length=40)
+    cover_image_url: str = Field(default="", max_length=300)
+    action_label: str = Field(default="اعلام آمادگی / عضویت", max_length=60)
+    action_url: str = Field(default="", max_length=250)
+    linked_event_slug: str = Field(default="", max_length=220)
+    is_active: bool = True
+    order: int = 0
+
+
+class ProgramEnrollRequest(BaseModel):
+    guest_name: Optional[str] = Field(default=None, max_length=100)
+    guest_mobile: Optional[str] = None
+    note: str = Field(default="", max_length=400)
+    opt_in_membership: bool = True
+
+    @field_validator("guest_mobile")
+    @classmethod
+    def validate_guest_mobile(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        return normalize_mobile(v)
 
 
 class HadithUpsert(BaseModel):

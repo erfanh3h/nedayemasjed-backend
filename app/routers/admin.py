@@ -22,9 +22,10 @@ from app.schemas.auth import (
     AdminLoginRequest,
     AdminUpdateRequest,
     ChangePasswordRequest,
+    UserAffiliationUpdate,
 )
 from app.schemas.common import new_id, slugify_text
-from app.schemas.community import HadithUpsert, MosqueFigureUpsert, YouthProgramUpsert
+from app.schemas.community import BasijProgramUpsert, HadithUpsert, MosqueFigureUpsert, YouthProgramUpsert
 from app.schemas.content import PostCreate, PostUpdate
 from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
 from app.schemas.media import MediaUpdateRequest
@@ -486,10 +487,15 @@ def delete_media(
 @router.get("/users")
 def list_users(
     q: Optional[str] = None,
+    affiliation: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("users.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
+    if affiliation == "youth":
+        query["is_youth_member"] = True
+    elif affiliation == "basij":
+        query["is_basij_member"] = True
     if q:
         query["$or"] = [
             {"full_name": {"$regex": q, "$options": "i"}},
@@ -500,6 +506,27 @@ def list_users(
         u.pop("_id", None)
         u.pop("password_hash", None)
     return {"items": users}
+
+
+@router.patch("/users/{user_id}/affiliation")
+def update_user_affiliation(
+    user_id: str,
+    req: UserAffiliationUpdate,
+    admin: Dict[str, Any] = Depends(require_permission("users.manage")),
+    db: Database = Depends(get_db),
+):
+    user = db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر یافت نشد.")
+    updates = req.model_dump(exclude_unset=True)
+    updates["updated_at"] = utc_now().isoformat()
+    db.users.update_one({"id": user_id}, {"$set": updates})
+    updated = db.users.find_one({"id": user_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    updated.pop("password_hash", None)
+    record_audit_log(db, admin, "update_user_affiliation", "user", user_id, updates)
+    return updated
 
 
 @router.patch("/users/{user_id}/toggle-active")
@@ -720,6 +747,76 @@ def delete_admin_youth_program(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه نوجوانان یافت نشد.")
     record_audit_log(db, admin, "delete_youth_program", "youth", program_id)
     return {"deleted": True}
+
+
+# ----------------- Basij Hub Programs (پایگاه بسیج مسجد) -----------------
+
+
+@router.get("/basij")
+def list_admin_basij_programs(
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.basij_programs.find({}).sort("order", 1)))
+    return {"items": items}
+
+
+@router.post("/basij", status_code=status.HTTP_201_CREATED)
+def create_admin_basij_program(
+    req: BasijProgramUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("bsj")
+    doc["created_at"] = utc_now().isoformat()
+    db.basij_programs.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_basij_program", "basij", doc["id"], {"title": doc["title"]})
+    return doc
+
+
+@router.put("/basij/{program_id}")
+def update_admin_basij_program(
+    program_id: str,
+    req: BasijProgramUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    if not db.basij_programs.find_one({"id": program_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه بسیج یافت نشد.")
+    db.basij_programs.update_one({"id": program_id}, {"$set": req.model_dump()})
+    updated = db.basij_programs.find_one({"id": program_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_basij_program", "basij", program_id)
+    return updated
+
+
+@router.delete("/basij/{program_id}")
+def delete_admin_basij_program(
+    program_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.basij_programs.delete_one({"id": program_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه بسیج یافت نشد.")
+    record_audit_log(db, admin, "delete_basij_program", "basij", program_id)
+    return {"deleted": True}
+
+
+@router.get("/programs/enrollments")
+def list_program_enrollments(
+    kind: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if kind:
+        query["kind"] = kind
+    items = _clean_docs(list(db.program_enrollments.find(query).sort("created_at", -1).limit(300)))
+    return {"items": items}
 
 
 # ----------------- Daily Hadiths (کلام نور / حدیث روز) -----------------

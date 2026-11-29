@@ -1,12 +1,9 @@
 """Authentication, OTP (MongoDB TTL-backed), and user/admin management."""
 
-import random
-from datetime import timedelta
 from typing import Any, Dict, Optional
 from fastapi import HTTPException, status
 from pymongo.database import Database
 
-from app.core.config import get_settings
 from app.core.permissions import VALID_PERMISSION_KEYS, resolve_admin_permissions
 from app.core.security import create_access_token, hash_password, utc_now, verify_password
 from app.schemas.auth import (
@@ -17,6 +14,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import new_id
 from app.services.settings_service import get_site_settings
+from app.services.sms_panel import SMSPanel
 
 
 def _sanitize_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -47,6 +45,10 @@ def register_public_user(db: Database, req: UserRegisterRequest) -> Dict[str, An
         "email": (req.email or "").strip() or None,
         "password_hash": hash_password(req.password),
         "role": "member",
+        "is_youth_member": bool(req.is_youth_member),
+        "is_basij_member": bool(req.is_basij_member),
+        "youth_track": (req.youth_track or "").strip() or None,
+        "basij_unit": (req.basij_unit or "").strip() or None,
         "is_active": True,
         "is_verified": True,
         "created_at": now,
@@ -82,7 +84,7 @@ def login_public_user(db: Database, req: UserLoginRequest) -> Dict[str, Any]:
 
 
 def request_otp(db: Database, mobile: str) -> Dict[str, Any]:
-    """Generate a 6-digit OTP stored in MongoDB (no Redis needed)."""
+    """Send OTP using SMSPanel (constant 1234 until live SMS provider is configured)."""
     site_cfg = get_site_settings(db, public_only=False)
     features = site_cfg.get("features", {})
     if not features.get("enable_otp_login", True):
@@ -91,61 +93,14 @@ def request_otp(db: Database, mobile: str) -> Dict[str, Any]:
             detail="ورود با کد یک‌بارمصرف غیرفعال است.",
         )
 
-    now = utc_now()
-    existing = db.otp_codes.find_one({"mobile": mobile})
-    if existing and existing.get("cooldown_until") and existing["cooldown_until"] > now:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="لطفاً ۶۰ ثانیه صبر کرده و دوباره درخواست کد دهید.",
-        )
-
-    code = f"{random.randint(100000, 999999)}"
-    db.otp_codes.delete_many({"mobile": mobile})
-    db.otp_codes.insert_one(
-        {
-            "mobile": mobile,
-            "code": code,
-            "created_at": now,
-            "cooldown_until": now + timedelta(seconds=60),
-            "expires_at": now + timedelta(minutes=3),
-            "attempts": 0,
-        }
-    )
-
-    resp: Dict[str, Any] = {
-        "sent": True,
-        "mobile": mobile,
-        "expires_in_seconds": 180,
-        "provider": features.get("sms_provider", "sandbox"),
-    }
-    if features.get("sms_provider", "sandbox") == "sandbox" or get_settings().ENVIRONMENT != "production":
-        resp["sandbox_code"] = code
-    return resp
+    return SMSPanel.send_code_to_user(db, mobile, features)
 
 
 def verify_otp_and_login(
     db: Database, mobile: str, code: str, full_name: Optional[str] = None
 ) -> Dict[str, Any]:
+    SMSPanel.check_code(db, mobile, code)
     now = utc_now()
-    otp_doc = db.otp_codes.find_one({"mobile": mobile})
-    if not otp_doc or otp_doc["expires_at"] < now:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="کد تایید منقضی شده یا وجود ندارد.",
-        )
-    if otp_doc.get("attempts", 0) >= 5:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="تعداد تلاش‌های ناموفق بیش از حد مجاز است.",
-        )
-    if otp_doc["code"] != code.strip():
-        db.otp_codes.update_one({"_id": otp_doc["_id"]}, {"$inc": {"attempts": 1}})
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="کد تایید واردشده صحیح نیست.",
-        )
-
-    db.otp_codes.delete_many({"mobile": mobile})
 
     user = db.users.find_one({"mobile": mobile})
     if not user:
@@ -157,6 +112,10 @@ def verify_otp_and_login(
             "email": None,
             "password_hash": "",
             "role": "member",
+            "is_youth_member": False,
+            "is_basij_member": False,
+            "youth_track": None,
+            "basij_unit": None,
             "is_active": True,
             "is_verified": True,
             "created_at": now.isoformat(),

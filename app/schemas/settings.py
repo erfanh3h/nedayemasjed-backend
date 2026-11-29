@@ -103,8 +103,10 @@ class FeatureSettings(BaseModel):
     enable_card_transfer: bool = True
     card_number: str = "6037997750024359"
     card_holder_name: str = "پایگاه فرهنگی ندای مسجد"
-    sms_provider: Literal["sandbox", "kavenegar", "smsir"] = "sandbox"
+    sms_provider: Literal["sandbox", "ippanel", "kavenegar", "smsir"] = "sandbox"
     sms_api_key: str = ""
+    sms_pattern_code: str = ""
+    sms_originator: str = "+983000505"
     zikr_enabled: bool = True
     zikr_title: str = "صلوات‌شمار جمعی ندای مسجد"
     zikr_phrase: str = "اللّهُمَّ صَلِّ عَلَی مُحَمَّدٍ وَ آلِ مُحَمَّدٍ"
@@ -117,6 +119,9 @@ class FeatureSettings(BaseModel):
     youth_title: str = "باشگاه فرهنگی و معرفتی نوجوانان"
     youth_subtitle: str = "برنامه‌های ویژه نوجوانان و جوانان مسجد — اردو، حلقه معرفت، مهارت‌آموزی و خادمی"
     youth_age_range: str = "۱۲ تا ۱۸ سال"
+    basij_enabled: bool = True
+    basij_title: str = "پایگاه مقاومت بسیج مسجد"
+    basij_subtitle: str = "حلقه‌های صالحین، اردوهای جهادی، کمک مومنانه، پایگاه ورزشی و خدمات محله‌ای"
 
 
 class SiteSettingsPayload(BaseModel):

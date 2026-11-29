@@ -60,12 +60,33 @@ def update_me(
         updates["full_name"] = req.full_name.strip()
     if req.email is not None:
         updates["email"] = req.email.strip() or None
+    if req.is_youth_member is not None:
+        updates["is_youth_member"] = req.is_youth_member
+    if req.is_basij_member is not None:
+        updates["is_basij_member"] = req.is_basij_member
+    if req.youth_track is not None:
+        updates["youth_track"] = req.youth_track.strip() or None
+    if req.basij_unit is not None:
+        updates["basij_unit"] = req.basij_unit.strip() or None
     db.users.update_one({"id": user["id"]}, {"$set": updates})
     fresh = db.users.find_one({"id": user["id"]})
     assert fresh is not None
     fresh.pop("_id", None)
     fresh.pop("password_hash", None)
     return {"user": fresh}
+
+
+@router.get("/me/enrollments")
+def my_program_enrollments(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    items = list(
+        db.program_enrollments.find(
+            {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+        ).sort("created_at", -1)
+    )
+    return {"items": _strip_mongo_ids(items)}
 
 
 @router.get("/me/registrations")

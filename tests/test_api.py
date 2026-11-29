@@ -64,10 +64,11 @@ def test_public_user_register_otp_and_profile(client):
     token = reg.json()["access_token"]
     assert reg.json()["user"]["mobile"] == "09123456789"
 
-    # OTP flow (MongoDB-backed, no Redis)
+    # OTP flow (MongoDB-backed, constant 1234 until live SMS panel configured)
     otp_req = client.post("/api/auth/otp/request", json={"mobile": "09120001122"})
     assert otp_req.status_code == 200
     code = otp_req.json()["sandbox_code"]
+    assert code == "1234"
 
     otp_verify = client.post(
         "/api/auth/otp/verify",
@@ -434,6 +435,73 @@ def test_figures_youth_quran_hadiths_and_contact_mobile(client):
         json={"text_fa": "مسجد خانه هر پرهیزگار است", "source": "پیامبر اکرم (ص)", "is_active": True},
     )
     assert had.status_code == 201
+
+
+def test_basij_hub_program_enrollment_and_optional_user_relations(client):
+    headers = _admin_headers(client)
+
+    # Admin creates a Basij program
+    bsj_res = client.post(
+        "/api/admin/basij",
+        headers=headers,
+        json={
+            "title": "اردوی راهیان نور محله",
+            "category": "ورزشی و اردو",
+            "schedule": "آذر ماه",
+            "is_active": True,
+            "order": 1,
+        },
+    )
+    assert bsj_res.status_code == 201
+    bsj_id = bsj_res.json()["id"]
+
+    basij_pub = client.get("/api/public/basij").json()
+    assert any(p["id"] == bsj_id for p in basij_pub["programs"])
+
+    # Member logs in via constant 1234 OTP and enrolls in Basij program (opting into optional relation)
+    client.post("/api/auth/otp/request", json={"mobile": "09128887766"})
+    login = client.post(
+        "/api/auth/otp/verify",
+        json={"mobile": "09128887766", "code": "1234", "full_name": "رضا جهادی"},
+    )
+    assert login.status_code == 200
+    user_token = login.json()["access_token"]
+    user_id = login.json()["user"]["id"]
+    assert login.json()["user"]["is_basij_member"] is False
+
+    enroll = client.post(
+        f"/api/public/programs/basij/{bsj_id}/enroll",
+        headers={"Authorization": f"Bearer {user_token}"},
+        json={"note": "آماده همکاری", "opt_in_membership": True},
+    )
+    assert enroll.status_code == 200, enroll.text
+    assert enroll.json()["enrollment"]["actor_type"] == "user"
+
+    # Optional affiliation flag is now linked on user profile
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {user_token}"}).json()["user"]
+    assert me["is_basij_member"] is True
+    assert me["is_youth_member"] is False
+
+    # Guest can also enroll in Youth program with name+mobile without registering
+    youth_programs = client.get("/api/public/youth").json()["programs"]
+    guest_enroll = client.post(
+        f"/api/public/programs/youth/{youth_programs[0]['id']}/enroll",
+        json={"guest_name": "امیر نوجوان", "guest_mobile": "09351112233"},
+    )
+    assert guest_enroll.status_code == 200
+    assert guest_enroll.json()["enrollment"]["actor_type"] == "guest"
+
+    # Admin can filter users by Basij affiliation & update Youth flag
+    basij_users = client.get("/api/admin/users?affiliation=basij", headers=headers).json()["items"]
+    assert any(u["id"] == user_id for u in basij_users)
+    client.patch(
+        f"/api/admin/users/{user_id}/affiliation",
+        headers=headers,
+        json={"is_youth_member": True, "basij_unit": "حوزه شهید بهشتی"},
+    )
+    all_youth = client.get("/api/admin/users?affiliation=youth", headers=headers).json()["items"]
+    assert any(u["id"] == user_id and u["basij_unit"] == "حوزه شهید بهشتی" for u in all_youth)
+
 
 
 

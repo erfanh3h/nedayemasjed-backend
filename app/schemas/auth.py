@@ -11,6 +11,10 @@ class UserRegisterRequest(BaseModel):
     mobile: str
     password: str = Field(..., min_length=6, max_length=128)
     email: Optional[str] = Field(default=None, max_length=120)
+    is_youth_member: bool = False
+    is_basij_member: bool = False
+    youth_track: Optional[str] = Field(default=None, max_length=100)
+    basij_unit: Optional[str] = Field(default=None, max_length=100)
 
     @field_validator("mobile")
     @classmethod
@@ -51,6 +55,17 @@ class OtpVerifySchema(BaseModel):
 class UserProfileUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
     email: Optional[str] = Field(default=None, max_length=120)
+    is_youth_member: Optional[bool] = None
+    is_basij_member: Optional[bool] = None
+    youth_track: Optional[str] = Field(default=None, max_length=100)
+    basij_unit: Optional[str] = Field(default=None, max_length=100)
+
+
+class UserAffiliationUpdate(BaseModel):
+    is_youth_member: Optional[bool] = None
+    is_basij_member: Optional[bool] = None
+    youth_track: Optional[str] = Field(default=None, max_length=100)
+    basij_unit: Optional[str] = Field(default=None, max_length=100)
 
 
 class AdminLoginRequest(BaseModel):

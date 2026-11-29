@@ -7,6 +7,7 @@ from pymongo.database import Database
 from app.core.database import get_db
 from app.core.security import get_optional_user, utc_now
 from app.schemas.common import new_id
+from app.schemas.community import ProgramEnrollRequest
 from app.schemas.events import EventRegistrationRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
@@ -169,6 +170,91 @@ def get_public_youth_hub(category: Optional[str] = None, db: Database = Depends(
         "programs": programs,
         "events": youth_events,
     }
+
+
+@router.get("/basij")
+def get_public_basij_hub(category: Optional[str] = None, db: Database = Depends(get_db)):
+    settings = get_site_settings(db, public_only=True)
+    query: Dict[str, Any] = {"is_active": True}
+    if category:
+        query["category"] = category
+    programs = _clean_list(list(db.basij_programs.find(query).sort("order", 1)))
+    basij_events = _clean_list(
+        list(
+            db.events.find({"status": "published", "category": {"$in": ["volunteer", "camp", "conference"]}})
+            .sort("created_at", -1)
+            .limit(6)
+        )
+    )
+    basij_campaigns = _clean_list(
+        list(db.campaigns.find({"is_active": True}).sort("created_at", -1).limit(3))
+    )
+    return {
+        "config": {
+            "enabled": settings.get("features", {}).get("basij_enabled", True),
+            "title": settings.get("features", {}).get("basij_title", "پایگاه مقاومت بسیج مسجد"),
+            "subtitle": settings.get("features", {}).get("basij_subtitle", ""),
+        },
+        "programs": programs,
+        "events": basij_events,
+        "campaigns": basij_campaigns,
+    }
+
+
+@router.post("/programs/{kind}/{program_id}/enroll")
+def enroll_in_program(
+    kind: str,
+    program_id: str,
+    req: ProgramEnrollRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    db: Database = Depends(get_db),
+):
+    """Enroll a member or guest into a Youth or Basij program and optionally link membership."""
+    if kind not in ("youth", "basij"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="نوع برنامه نامعتبر است.")
+
+    collection = db.youth_programs if kind == "youth" else db.basij_programs
+    program = collection.find_one({"id": program_id, "is_active": True})
+    if not program:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="برنامه مورد نظر یافت نشد.")
+
+    actor_type, user_id, full_name, mobile = resolve_actor(
+        user=user,
+        guest_name=req.guest_name,
+        guest_mobile=req.guest_mobile,
+        require_auth=False,
+        allow_guest=True,
+    )
+
+    existing = db.program_enrollments.find_one(
+        {"kind": kind, "program_id": program_id, "mobile": mobile}
+    )
+    if existing:
+        existing.pop("_id", None)
+        return {"enrollment": existing, "already_enrolled": True}
+
+    doc = {
+        "id": new_id("enr"),
+        "tracking_code": f"NDY-{kind.upper()[:3]}-{new_id('')[:6].upper()}",
+        "kind": kind,
+        "program_id": program_id,
+        "program_title": program["title"],
+        "actor_type": actor_type,
+        "user_id": user_id,
+        "full_name": full_name,
+        "mobile": mobile,
+        "note": req.note.strip(),
+        "created_at": utc_now().isoformat(),
+    }
+    db.program_enrollments.insert_one(doc)
+    doc.pop("_id", None)
+
+    # Optionally update relational membership flag on logged-in user (never mandatory)
+    if user_id and req.opt_in_membership:
+        field_name = "is_youth_member" if kind == "youth" else "is_basij_member"
+        db.users.update_one({"id": user_id}, {"$set": {field_name: True, "updated_at": utc_now().isoformat()}})
+
+    return {"enrollment": doc, "already_enrolled": False}
 
 
 @router.get("/quran/surahs")
