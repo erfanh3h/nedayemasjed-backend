@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from pymongo.database import Database
 
 from app.core.config import get_settings
+from app.core.permissions import VALID_PERMISSION_KEYS, resolve_admin_permissions
 from app.core.security import create_access_token, hash_password, utc_now, verify_password
 from app.schemas.auth import (
     AdminCreateRequest,
@@ -186,7 +187,9 @@ def authenticate_admin(db: Database, username: str, password: str) -> Dict[str, 
         )
     db.admins.update_one({"id": admin["id"]}, {"$set": {"last_login_at": utc_now().isoformat()}})
     token = create_access_token(subject=admin["id"], actor_type="admin", role=admin["role"])
-    return {"access_token": token, "token_type": "bearer", "admin": _sanitize_doc(admin)}
+    clean_admin = _sanitize_doc(admin)
+    clean_admin["permissions"] = resolve_admin_permissions(admin)
+    return {"access_token": token, "token_type": "bearer", "admin": clean_admin}
 
 
 def create_admin_account(db: Database, req: AdminCreateRequest) -> Dict[str, Any]:
@@ -196,18 +199,25 @@ def create_admin_account(db: Database, req: AdminCreateRequest) -> Dict[str, Any
             detail="این نام کاربری قبلاً ثبت شده است.",
         )
     now = utc_now().isoformat()
+    custom_perms = None
+    if req.custom_permissions is not None and req.role != "superadmin":
+        custom_perms = [p for p in req.custom_permissions if p in VALID_PERMISSION_KEYS]
+
     doc = {
         "id": new_id("adm"),
         "username": req.username.strip(),
         "full_name": req.full_name.strip(),
         "role": req.role,
+        "custom_permissions": custom_perms,
         "password_hash": hash_password(req.password),
         "is_active": True,
         "created_at": now,
         "last_login_at": None,
     }
     db.admins.insert_one(doc)
-    return _sanitize_doc(doc)
+    clean = _sanitize_doc(doc)
+    clean["permissions"] = resolve_admin_permissions(doc)
+    return clean
 
 
 def update_admin_account(db: Database, admin_id: str, req: AdminUpdateRequest) -> Dict[str, Any]:
@@ -219,12 +229,21 @@ def update_admin_account(db: Database, admin_id: str, req: AdminUpdateRequest) -
         updates["full_name"] = req.full_name.strip()
     if req.role is not None:
         updates["role"] = req.role
+        if req.role == "superadmin":
+            updates["custom_permissions"] = None
     if req.is_active is not None:
         updates["is_active"] = req.is_active
     if req.password is not None:
         updates["password_hash"] = hash_password(req.password)
+    if req.reset_to_role_defaults:
+        updates["custom_permissions"] = None
+    elif req.custom_permissions is not None and (req.role or admin.get("role")) != "superadmin":
+        updates["custom_permissions"] = [p for p in req.custom_permissions if p in VALID_PERMISSION_KEYS]
+
     if updates:
         db.admins.update_one({"id": admin_id}, {"$set": updates})
     updated = db.admins.find_one({"id": admin_id})
     assert updated is not None
-    return _sanitize_doc(updated)
+    clean = _sanitize_doc(updated)
+    clean["permissions"] = resolve_admin_permissions(updated)
+    return clean

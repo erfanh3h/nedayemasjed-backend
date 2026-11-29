@@ -1,4 +1,4 @@
-"""Admin panel API routes: auth, dynamic settings, content, events, media, payments, reports, and RBAC."""
+"""Admin panel API routes: auth, dynamic settings, content, events, media, payments, reports, and granular RBAC."""
 
 import json
 from typing import Any, Dict, Optional
@@ -7,10 +7,11 @@ from fastapi.responses import Response
 from pymongo.database import Database
 
 from app.core.database import get_db
+from app.core.permissions import ALL_PERMISSIONS, ROLE_DEFINITIONS, resolve_admin_permissions
 from app.core.security import (
     get_current_admin,
     hash_password,
-    require_admin_roles,
+    require_permission,
     utc_now,
     verify_password,
 )
@@ -53,7 +54,7 @@ def _unique_slug(db: Database, collection_name: str, desired_slug: str, exclude_
         slug = f"{desired_slug}-{counter}"
 
 
-# ----------------- Admin Auth -----------------
+# ----------------- Admin Auth & Roles -----------------
 
 
 @router.post("/auth/login")
@@ -64,6 +65,14 @@ def admin_login(req: AdminLoginRequest, db: Database = Depends(get_db)):
 @router.get("/auth/me")
 def admin_me(admin: Dict[str, Any] = Depends(get_current_admin)):
     return {"admin": admin}
+
+
+@router.get("/roles")
+def get_admin_roles(admin: Dict[str, Any] = Depends(get_current_admin)):
+    return {
+        "roles": list(ROLE_DEFINITIONS.values()),
+        "permissions": ALL_PERMISSIONS,
+    }
 
 
 @router.post("/auth/change-password")
@@ -85,7 +94,7 @@ def admin_change_password(
 
 @router.get("/settings")
 def get_admin_settings(
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("settings.manage")),
     db: Database = Depends(get_db),
 ):
     return get_site_settings(db, public_only=False)
@@ -94,7 +103,7 @@ def get_admin_settings(
 @router.put("/settings")
 def put_admin_settings(
     patch: SiteSettingsPatch,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("settings.manage")),
     db: Database = Depends(get_db),
 ):
     updated = update_site_settings(db, patch)
@@ -109,7 +118,7 @@ def put_admin_settings(
 def list_admin_posts(
     q: Optional[str] = None,
     category: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -127,7 +136,7 @@ def list_admin_posts(
 @router.post("/posts", status_code=status.HTTP_201_CREATED)
 def create_post(
     req: PostCreate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
     now = utc_now().isoformat()
@@ -149,7 +158,7 @@ def create_post(
 def update_post(
     post_id: str,
     req: PostUpdate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
     post = db.posts.find_one({"id": post_id})
@@ -170,7 +179,7 @@ def update_post(
 @router.delete("/posts/{post_id}")
 def delete_post(
     post_id: str,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
     res = db.posts.delete_one({"id": post_id})
@@ -188,6 +197,9 @@ def list_admin_events(
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
+    # Accessible to event managers and registration moderators
+    if not any(p in admin.get("permissions", []) for p in ("*", "events.manage", "registrations.manage")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی به رویدادها ندارید.")
     items = _clean_docs(list(db.events.find({}).sort("created_at", -1)))
     return {"items": items}
 
@@ -195,7 +207,7 @@ def list_admin_events(
 @router.post("/events", status_code=status.HTTP_201_CREATED)
 def create_event(
     req: EventCreate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
     db: Database = Depends(get_db),
 ):
     evt = event_service.create_event(db, req)
@@ -207,7 +219,7 @@ def create_event(
 def update_event(
     event_id: str,
     req: EventUpdate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
     db: Database = Depends(get_db),
 ):
     evt = event_service.update_event(db, event_id, req)
@@ -218,7 +230,7 @@ def update_event(
 @router.delete("/events/{event_id}")
 def delete_event(
     event_id: str,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
     db: Database = Depends(get_db),
 ):
     res = db.events.delete_one({"id": event_id})
@@ -232,7 +244,7 @@ def delete_event(
 @router.get("/events/{event_id}/registrations")
 def list_event_registrations(
     event_id: str,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(
@@ -245,7 +257,7 @@ def list_event_registrations(
 def update_registration_status(
     reg_id: str,
     req: EventRegistrationStatusUpdate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
     db: Database = Depends(get_db),
 ):
     reg = db.event_registrations.find_one({"id": reg_id})
@@ -269,7 +281,7 @@ def update_registration_status(
 
 @router.get("/campaigns")
 def list_admin_campaigns(
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(list(db.campaigns.find({}).sort("created_at", -1)))
@@ -279,7 +291,7 @@ def list_admin_campaigns(
 @router.post("/campaigns", status_code=status.HTTP_201_CREATED)
 def create_campaign(
     req: CampaignCreate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor", "accountant")),
+    admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
     db: Database = Depends(get_db),
 ):
     now = utc_now().isoformat()
@@ -301,7 +313,7 @@ def create_campaign(
 def update_campaign(
     campaign_id: str,
     req: CampaignUpdate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor", "accountant")),
+    admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
     db: Database = Depends(get_db),
 ):
     camp = db.campaigns.find_one({"id": campaign_id})
@@ -322,7 +334,7 @@ def update_campaign(
 @router.delete("/campaigns/{campaign_id}")
 def delete_campaign(
     campaign_id: str,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "accountant")),
+    admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
     db: Database = Depends(get_db),
 ):
     res = db.campaigns.delete_one({"id": campaign_id})
@@ -337,7 +349,7 @@ def list_admin_payments(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     actor_type: Optional[str] = None,
     q: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("payments.view")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -361,7 +373,7 @@ def list_admin_payments(
 @router.get("/media")
 def list_admin_media(
     media_type: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -378,7 +390,7 @@ async def upload_media(
     category: str = Form(default="general"),
     description: str = Form(default=""),
     is_public_gallery: bool = Form(default=True),
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
     doc = await media_service.save_media_file(
@@ -398,7 +410,7 @@ async def upload_media(
 def update_media_meta(
     media_id: str,
     req: MediaUpdateRequest,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
     if not db.media_files.find_one({"id": media_id}):
@@ -415,7 +427,7 @@ def update_media_meta(
 @router.delete("/media/{media_id}")
 def delete_media(
     media_id: str,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
     media_service.delete_media_file(db, media_id)
@@ -429,7 +441,7 @@ def delete_media(
 @router.get("/users")
 def list_users(
     q: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("users.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -448,7 +460,7 @@ def list_users(
 @router.patch("/users/{user_id}/toggle-active")
 def toggle_user_active(
     user_id: str,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("users.manage")),
     db: Database = Depends(get_db),
 ):
     user = db.users.find_one({"id": user_id})
@@ -463,7 +475,7 @@ def toggle_user_active(
 @router.get("/submissions")
 def list_submissions(
     status_filter: Optional[str] = Query(default=None, alias="status"),
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -477,7 +489,7 @@ def list_submissions(
 def update_submission(
     submission_id: str,
     req: SubmissionUpdate,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
     db: Database = Depends(get_db),
 ):
     if not db.submissions.find_one({"id": submission_id}):
@@ -497,15 +509,24 @@ def update_submission(
 
 @router.get("/reports/overview")
 def get_reports_overview(
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("dashboard.view")),
     db: Database = Depends(get_db),
 ):
-    return report_service.build_overview_report(db)
+    data = report_service.build_overview_report(db)
+    perms = admin.get("permissions", [])
+    if "*" not in perms and "reports.view" not in perms:
+        # Non-financial roles only see non-monetary operational KPIs
+        data["kpis"]["total_revenue_toman"] = 0
+        data["kpis"]["total_donations_toman"] = 0
+        data["kpis"]["total_event_revenue_toman"] = 0
+        data["daily_revenue"] = []
+        data["campaigns"] = []
+    return data
 
 
 @router.get("/reports/payments.csv")
 def download_payments_csv(
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(require_permission("reports.export")),
     db: Database = Depends(get_db),
 ):
     csv_text = report_service.export_payments_csv(db)
@@ -521,24 +542,32 @@ def download_payments_csv(
 
 @router.get("/admins")
 def list_admins(
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("admins.manage")),
     db: Database = Depends(get_db),
 ):
     items = list(db.admins.find({}).sort("created_at", -1))
     for a in items:
         a.pop("_id", None)
         a.pop("password_hash", None)
+        a["permissions"] = resolve_admin_permissions(a)
     return {"items": items}
 
 
 @router.post("/admins", status_code=status.HTTP_201_CREATED)
 def create_admin(
     req: AdminCreateRequest,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("admins.manage")),
     db: Database = Depends(get_db),
 ):
     created = auth_service.create_admin_account(db, req)
-    record_audit_log(db, admin, "create_admin", "admin", created["id"], {"username": created["username"]})
+    record_audit_log(
+        db,
+        admin,
+        "create_admin",
+        "admin",
+        created["id"],
+        {"username": created["username"], "role": created["role"]},
+    )
     return created
 
 
@@ -546,9 +575,20 @@ def create_admin(
 def update_admin(
     target_admin_id: str,
     req: AdminUpdateRequest,
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("admins.manage")),
     db: Database = Depends(get_db),
 ):
+    if target_admin_id == admin["id"]:
+        if req.is_active is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="امکان غیرفعال کردن حساب خودتان وجود ندارد.",
+            )
+        if req.role is not None and req.role != admin["role"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="امکان تغییر نقش حساب فعلی خودتان وجود ندارد.",
+            )
     updated = auth_service.update_admin_account(db, target_admin_id, req)
     record_audit_log(db, admin, "update_admin", "admin", target_admin_id)
     return updated
@@ -557,7 +597,7 @@ def update_admin(
 @router.get("/audit-logs")
 def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(list(db.audit_logs.find({}).sort("created_at", -1).limit(limit)))
@@ -566,7 +606,7 @@ def list_audit_logs(
 
 @router.get("/system/backup")
 def export_json_backup(
-    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
     db: Database = Depends(get_db),
 ):
     collections = [

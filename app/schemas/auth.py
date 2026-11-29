@@ -1,6 +1,6 @@
 """Authentication and user profile schemas."""
 
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
@@ -58,18 +58,24 @@ class AdminLoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
+AdminRoleType = Literal["superadmin", "site_manager", "editor", "accountant", "moderator"]
+
+
 class AdminCreateRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     full_name: str = Field(..., min_length=2, max_length=100)
     password: str = Field(..., min_length=6, max_length=128)
-    role: Literal["superadmin", "editor", "accountant"] = "editor"
+    role: AdminRoleType = "editor"
+    custom_permissions: Optional[List[str]] = None
 
 
 class AdminUpdateRequest(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=100)
-    role: Optional[Literal["superadmin", "editor", "accountant"]] = None
+    role: Optional[AdminRoleType] = None
     is_active: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    custom_permissions: Optional[List[str]] = None
+    reset_to_role_defaults: bool = False
 
 
 class ChangePasswordRequest(BaseModel):

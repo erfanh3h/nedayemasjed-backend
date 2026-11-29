@@ -183,3 +183,71 @@ def test_local_media_upload_and_delete(client):
 
     del_res = client.delete(f"/api/admin/media/{media['id']}", headers=headers)
     assert del_res.status_code == 200
+
+
+def test_admin_rbac_access_levels_and_custom_permissions(client):
+    super_headers = _admin_headers(client)
+
+    # Check roles catalog
+    roles_res = client.get("/api/admin/roles", headers=super_headers)
+    assert roles_res.status_code == 200
+    role_keys = {r["key"] for r in roles_res.json()["roles"]}
+    assert role_keys == {"superadmin", "site_manager", "editor", "accountant", "moderator"}
+
+    # Create accountant admin
+    acc_create = client.post(
+        "/api/admin/admins",
+        headers=super_headers,
+        json={
+            "username": "acc_user",
+            "full_name": "حسابدار مسجد",
+            "password": "accpassword1",
+            "role": "accountant",
+        },
+    )
+    assert acc_create.status_code == 201, acc_create.text
+    acc_id = acc_create.json()["id"]
+
+    acc_login = client.post(
+        "/api/admin/auth/login",
+        json={"username": "acc_user", "password": "accpassword1"},
+    )
+    assert acc_login.status_code == 200
+    acc_headers = {"Authorization": f"Bearer {acc_login.json()['access_token']}"}
+
+    # Accountant CAN view payments and export CSV, CANNOT edit site settings or manage admins
+    assert client.get("/api/admin/payments", headers=acc_headers).status_code == 200
+    assert client.get("/api/admin/reports/payments.csv", headers=acc_headers).status_code == 200
+    assert client.put("/api/admin/settings", headers=acc_headers, json={"site_name": "هک"}).status_code == 403
+    assert client.get("/api/admin/admins", headers=acc_headers).status_code == 403
+
+    # Create moderator with custom permission override (adding posts.manage)
+    mod_create = client.post(
+        "/api/admin/admins",
+        headers=super_headers,
+        json={
+            "username": "mod_custom",
+            "full_name": "ناظر ویژه",
+            "password": "modpassword1",
+            "role": "moderator",
+            "custom_permissions": ["dashboard.view", "submissions.manage", "posts.manage"],
+        },
+    )
+    assert mod_create.status_code == 201
+    mod_login = client.post(
+        "/api/admin/auth/login",
+        json={"username": "mod_custom", "password": "modpassword1"},
+    )
+    mod_headers = {"Authorization": f"Bearer {mod_login.json()['access_token']}"}
+    assert client.get("/api/admin/posts", headers=mod_headers).status_code == 200
+    assert client.get("/api/admin/payments", headers=mod_headers).status_code == 403
+
+    # Superadmin updates accountant to site_manager
+    upd = client.put(
+        f"/api/admin/admins/{acc_id}",
+        headers=super_headers,
+        json={"role": "site_manager", "reset_to_role_defaults": True},
+    )
+    assert upd.status_code == 200
+    assert "settings.manage" in upd.json()["permissions"]
+

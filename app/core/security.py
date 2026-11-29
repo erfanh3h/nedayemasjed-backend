@@ -10,6 +10,7 @@ from pymongo.database import Database
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.permissions import admin_has_permission, resolve_admin_permissions
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -110,6 +111,7 @@ def get_current_admin(
         )
     admin.pop("_id", None)
     admin.pop("password_hash", None)
+    admin["permissions"] = resolve_admin_permissions(admin)
     return admin
 
 
@@ -121,6 +123,20 @@ def require_admin_roles(*allowed_roles: str):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="سطح دسترسی شما برای این بخش کافی نیست.",
+            )
+        return admin
+
+    return _checker
+
+
+def require_permission(permission: str):
+    """Dependency factory enforcing granular permission key on admin routes."""
+
+    def _checker(admin: Dict[str, Any] = Depends(get_current_admin)) -> Dict[str, Any]:
+        if not admin_has_permission(admin, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"مجوز لازم ({permission}) در سطح دسترسی شما تعریف نشده است.",
             )
         return admin
 
