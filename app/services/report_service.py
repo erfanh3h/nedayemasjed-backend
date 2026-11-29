@@ -348,16 +348,20 @@ def build_public_transparency_report(
             monthly_map[month_key]["total_toman"] += amt
             monthly_map[month_key]["count"] += 1
 
-    monthly_trend = [
-        {
-            "month": m,
-            "donations_toman": vals["donations_toman"],
-            "events_toman": vals["events_toman"],
-            "total_toman": vals["total_toman"],
-            "count": vals["count"],
-        }
-        for m, vals in sorted(monthly_map.items())[-12:]
-    ]
+    monthly_trend = []
+    running_total = 0
+    for m, vals in sorted(monthly_map.items())[-12:]:
+        running_total += vals["total_toman"]
+        monthly_trend.append(
+            {
+                "month": m,
+                "donations_toman": vals["donations_toman"],
+                "events_toman": vals["events_toman"],
+                "total_toman": vals["total_toman"],
+                "cumulative_toman": running_total,
+                "count": vals["count"],
+            }
+        )
 
     # Payment method aggregation
     method_meta = {
@@ -473,6 +477,24 @@ def build_public_transparency_report(
 
     overall_goal_percent = min(round((total_collected / total_goal) * 100, 1), 100.0) if total_goal > 0 else 0.0
 
+    cat_map: Dict[str, Dict[str, int]] = defaultdict(lambda: {"amount_toman": 0, "goal_toman": 0, "campaigns_count": 0})
+    for c in campaigns:
+        cat_name = c["category"] or "امور عمومی"
+        cat_map[cat_name]["amount_toman"] += c["collected_amount_toman"]
+        cat_map[cat_name]["goal_toman"] += c["goal_amount_toman"]
+        cat_map[cat_name]["campaigns_count"] += 1
+
+    by_category = [
+        {
+            "category": cat_name,
+            "amount_toman": vals["amount_toman"],
+            "goal_toman": vals["goal_toman"],
+            "campaigns_count": vals["campaigns_count"],
+            "share_percent": round((vals["amount_toman"] / total_collected) * 100, 1) if total_collected > 0 else 0.0,
+        }
+        for cat_name, vals in sorted(cat_map.items(), key=lambda kv: kv[1]["amount_toman"], reverse=True)
+    ]
+
     return {
         "summary": {
             "total_paid_toman": total_paid_toman,
@@ -490,6 +512,7 @@ def build_public_transparency_report(
         "monthly_trend": monthly_trend,
         "by_method": by_method,
         "by_purpose": by_purpose,
+        "by_category": by_category,
         "amount_distribution": amount_distribution,
         "campaigns": campaigns,
         "privacy_policy": "جهت حفظ حریم خصوصی نیکوکاران و اعضای مسجد، جزئیات فردی پرداخت‌کنندگان منتشر نمی‌شود و تنها گزارش‌های کلان و نمودارهای تجمیعی نمایش داده می‌شود.",

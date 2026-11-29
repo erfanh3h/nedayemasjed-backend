@@ -501,6 +501,42 @@ def list_admin_media(
     return {"items": items}
 
 
+@router.post("/upload-cover", status_code=status.HTTP_201_CREATED)
+async def upload_cover_image(
+    file: UploadFile = File(...),
+    category: str = Form(default="covers"),
+    title: str = Form(default=""),
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    """Upload a cover image (JPG/PNG/WEBP/GIF) for news, events, or campaigns."""
+    from pathlib import Path as _Path
+    from app.core.permissions import has_permission
+
+    allowed_perms = ("media.manage", "posts.manage", "events.manage", "campaigns.manage", "settings.manage")
+    if not any(has_permission(admin, perm) for perm in allowed_perms):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="شما مجوز آپلود تصویر کاور را ندارید.")
+
+    ext = _Path(file.filename or "").suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="تنها فایل‌های تصویری استاندارد (JPG, PNG, WEBP, GIF) برای کاور مجاز هستند.",
+        )
+
+    doc = await media_service.save_media_file(
+        db=db,
+        file=file,
+        title=title or "تصویر کاور",
+        category=category,
+        description="آپلود مستقیم کاور محتوا",
+        is_public_gallery=False,
+        uploaded_by=admin["username"],
+    )
+    record_audit_log(db, admin, "upload_cover", "media", doc["id"], {"category": category, "url": doc["url"]})
+    return doc
+
+
 @router.post("/media/upload", status_code=status.HTTP_201_CREATED)
 async def upload_media(
     file: UploadFile = File(...),

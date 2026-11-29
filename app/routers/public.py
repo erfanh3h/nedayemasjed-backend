@@ -428,7 +428,6 @@ def recent_public_donations(limit: int = Query(default=10, ge=1, le=30), db: Dat
         items.append(
             {
                 "id": p["id"],
-                "donor_name": "نیکوکار ناشناس" if p.get("is_anonymous_public") else p.get("full_name", "خیر گرامی"),
                 "target_title": p.get("target_title", ""),
                 "amount_toman": p.get("amount_toman", 0),
                 "verified_at": p.get("verified_at"),
@@ -560,7 +559,6 @@ def track_by_code(tracking_code: str, db: Database = Depends(get_db)):
             "status": pay["status"],
             "payment_method": pay.get("payment_method", "gateway"),
             "ref_id": pay.get("ref_id"),
-            "full_name": pay.get("full_name"),
             "actor_type": pay.get("actor_type"),
             "created_at": pay.get("created_at"),
         }

@@ -187,13 +187,33 @@ def initiate_payment(
     }
 
 
+
+def public_payment_summary(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Return payment status/receipt without exposing payer personal info publicly."""
+    cleaned = _clean_doc(doc)
+    return {
+        "id": cleaned.get("id", ""),
+        "tracking_code": cleaned.get("tracking_code", ""),
+        "purpose": cleaned.get("purpose", ""),
+        "target_id": cleaned.get("target_id", ""),
+        "target_title": cleaned.get("target_title", ""),
+        "amount_toman": cleaned.get("amount_toman", 0),
+        "payment_method": cleaned.get("payment_method", ""),
+        "status": cleaned.get("status", ""),
+        "authority": cleaned.get("authority", ""),
+        "ref_id": cleaned.get("ref_id", ""),
+        "verified_at": cleaned.get("verified_at"),
+        "created_at": cleaned.get("created_at"),
+    }
+
+
 def verify_payment(db: Database, req: PaymentVerifyRequest) -> Dict[str, Any]:
     payment = db.payments.find_one({"authority": req.authority})
     if not payment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="تراکنش پرداخت یافت نشد.")
 
     if payment["status"] == "paid":
-        return {"payment": _clean_doc(payment), "already_verified": True}
+        return {"payment": public_payment_summary(payment), "already_verified": True}
 
     if req.status != "OK":
         db.payments.update_one(
@@ -202,7 +222,7 @@ def verify_payment(db: Database, req: PaymentVerifyRequest) -> Dict[str, Any]:
         )
         updated = db.payments.find_one({"id": payment["id"]})
         assert updated is not None
-        return {"payment": _clean_doc(updated), "already_verified": False}
+        return {"payment": public_payment_summary(updated), "already_verified": False}
 
     ref_id = req.ref_id or f"REF-{uuid.uuid4().hex[:10].upper()}"
     now = utc_now().isoformat()
@@ -214,7 +234,7 @@ def verify_payment(db: Database, req: PaymentVerifyRequest) -> Dict[str, Any]:
 
     updated = db.payments.find_one({"id": payment["id"]})
     assert updated is not None
-    return {"payment": _clean_doc(updated), "already_verified": False}
+    return {"payment": public_payment_summary(updated), "already_verified": False}
 
 
 async def submit_card_transfer_payment(
