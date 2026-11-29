@@ -3,9 +3,10 @@
 import csv
 import io
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from pymongo.database import Database
 
 from app.core.database import get_db
@@ -716,6 +717,63 @@ def toggle_user_active(
     db.users.update_one({"id": user_id}, {"$set": {"is_active": new_state}})
     record_audit_log(db, admin, "toggle_user_active", "user", user_id, {"is_active": new_state})
     return {"id": user_id, "is_active": new_state}
+
+
+class AdminUserMessageRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=80)
+    subject: str = Field(..., min_length=2, max_length=180)
+    message: str = Field(..., min_length=2, max_length=3000)
+
+
+@router.post("/users/message", status_code=status.HTTP_201_CREATED)
+def send_message_to_users(
+    req: AdminUserMessageRequest,
+    admin: Dict[str, Any] = Depends(require_permission("users.manage")),
+    db: Database = Depends(get_db),
+):
+    """Send a direct message from admin panel to one user (or 'all' active users) visible in their پیام‌ها."""
+    if req.user_id == "all":
+        targets = list(db.users.find({"is_active": True}))
+        if not targets:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر فعالی برای ارسال پیام یافت نشد.")
+    else:
+        user = db.users.find_one({"id": req.user_id})
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر یافت نشد.")
+        targets = [user]
+
+    now = utc_now().isoformat()
+    created_items: List[Dict[str, Any]] = []
+    for target in targets:
+        doc = {
+            "id": new_id("sub"),
+            "tracking_code": f"NDY-MSG-{new_id('')[:6].upper()}",
+            "type": "admin_message",
+            "sender": "admin",
+            "admin_username": admin["username"],
+            "actor_type": "user",
+            "user_id": target["id"],
+            "full_name": target.get("full_name", ""),
+            "mobile": target.get("mobile", ""),
+            "subject": req.subject.strip(),
+            "message": req.message.strip(),
+            "status": "resolved",
+            "admin_note": "",
+            "created_at": now,
+        }
+        db.submissions.insert_one(doc)
+        doc.pop("_id", None)
+        created_items.append(doc)
+
+    record_audit_log(
+        db,
+        admin,
+        "send_user_message",
+        "user",
+        req.user_id,
+        {"sent_count": len(created_items), "subject": req.subject.strip()},
+    )
+    return {"sent_count": len(created_items), "items": created_items}
 
 
 @router.get("/submissions")

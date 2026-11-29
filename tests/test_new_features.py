@@ -514,3 +514,63 @@ def test_form_file_archive_opt_in_with_name_and_category(client):
 
     pub_basij = client.get("/api/public/media?category=basij").json()["items"]
     assert any(m["id"] == cov_public.json()["id"] and m["title"] == "پوستر برنامه بسیج" for m in pub_basij)
+
+
+def test_excel_shamsi_dates_persian_labels_and_admin_user_messaging(client):
+    import io
+    from openpyxl import load_workbook
+
+    headers = _admin_headers(client)
+
+    # Create OTP user and register for a youth event + donate
+    client.post("/api/auth/otp/request", json={"mobile": "09129998877"})
+    u_res = client.post(
+        "/api/auth/otp/verify",
+        json={"mobile": "09129998877", "code": "1234", "full_name": "مهدی محمدی"},
+    ).json()
+    u_headers = {"Authorization": f"Bearer {u_res['access_token']}"}
+    user_id = u_res["user"]["id"]
+
+    # Send direct message from admin to user
+    msg_res = client.post(
+        "/api/admin/users/message",
+        headers=headers,
+        json={"user_id": user_id, "subject": "دعوت به جلسه ویژه", "message": "سلام مهدی عزیز، جلسه فردا ساعت ۱۷ برگزار می‌شود."},
+    )
+    assert msg_res.status_code == 201, msg_res.text
+    assert msg_res.json()["sent_count"] == 1
+
+    # Verify message appears on user's پیام‌ها (/api/auth/me/submissions)
+    my_subs = client.get("/api/auth/me/submissions", headers=u_headers).json()["items"]
+    assert any(s["type"] == "admin_message" and s["subject"] == "دعوت به جلسه ویژه" for s in my_subs)
+
+    # Create a payment so payments.xlsx has at least one row
+    camp_id = client.get("/api/public/campaigns").json()["items"][0]["id"]
+    pay = client.post(
+        "/api/payments/initiate",
+        headers=u_headers,
+        json={"purpose": "donation", "target_id": camp_id, "amount_toman": 25000},
+    ).json()
+    client.post("/api/payments/verify", json={"authority": pay["authority"], "status": "OK"})
+
+    # Verify payments.xlsx has Shamsi date (starts with 14xx/) and Persian headers
+    xlsx_res = client.get("/api/admin/reports/payments.xlsx", headers=headers)
+    assert xlsx_res.status_code == 200
+    wb = load_workbook(io.BytesIO(xlsx_res.content))
+    ws = wb.active
+    assert ws.cell(row=1, column=12).value == "تاریخ ثبت (شمسی)"
+    date_cell = str(ws.cell(row=2, column=12).value or "")
+    assert date_cell.startswith("14")
+    assert ws.cell(row=2, column=9).value == "پرداخت شده"
+
+    # Verify enrollments.xlsx has Shamsi date & Persian status
+    prog_id = client.get("/api/public/youth").json()["programs"][0]["id"]
+    enr = client.post(f"/api/public/programs/youth/{prog_id}/enroll", headers=u_headers, json={"note": "آماده‌ام"})
+    assert enr.status_code == 200
+    enr_xlsx = client.get("/api/admin/programs/enrollments.xlsx?kind=youth", headers=headers)
+    assert enr_xlsx.status_code == 200
+    wb2 = load_workbook(io.BytesIO(enr_xlsx.content))
+    ws2 = wb2.active
+    assert ws2.cell(row=1, column=9).value == "تاریخ ثبت (شمسی)"
+    assert str(ws2.cell(row=2, column=9).value or "").startswith("14")
+    assert ws2.cell(row=2, column=8).value in ("ثبت‌شده", "جدید", "در انتظار بررسی", "تاییدشده", "بررسی‌شده", "ردشده")

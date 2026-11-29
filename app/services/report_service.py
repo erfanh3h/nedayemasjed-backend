@@ -8,6 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pymongo.database import Database
+from app.utils.jalali import to_jalali_datetime_str
 
 
 def build_overview_report(db: Database) -> Dict[str, Any]:
@@ -141,7 +142,23 @@ def export_payments_csv(
     date_cond = build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
+    status_fa = {
+        "paid": "پرداخت شده",
+        "pending": "در انتظار",
+        "pending_review": "نیازمند بررسی",
+        "failed": "ناموفق",
+        "rejected": "رد شده",
+    }
+    gateway_fa = {
+        "cash": "پرداخت نقدی در مسجد",
+        "card_transfer": "کارت به کارت",
+        "card_to_card": "کارت به کارت",
+        "sandbox": "درگاه آزمایشی",
+        "zarinpal": "زرین‌پال",
+        "zibal": "زیبال",
+    }
     for p in db.payments.find(query).sort("created_at", -1):
+        gw = p.get("payment_method") or p.get("gateway", "")
         writer.writerow(
             [
                 p.get("tracking_code", ""),
@@ -150,10 +167,10 @@ def export_payments_csv(
                 "عضو" if p.get("actor_type") == "user" else "مهمان",
                 p.get("target_title", ""),
                 p.get("amount_toman", 0),
-                p.get("gateway", ""),
-                p.get("status", ""),
+                gateway_fa.get(str(gw), str(gw)),
+                status_fa.get(str(p.get("status", "")), str(p.get("status", ""))),
                 p.get("ref_id") or "-",
-                p.get("created_at", ""),
+                to_jalali_datetime_str(p.get("created_at")),
             ]
         )
     return output.getvalue()
@@ -225,7 +242,7 @@ def export_payments_xlsx(
         "وضعیت",
         "کد ارجاع",
         "ناشناس عمومی",
-        "تاریخ ثبت",
+        "تاریخ ثبت (شمسی)",
     ]
     rows: List[List[Any]] = []
     query: Dict[str, Any] = {}
@@ -254,29 +271,55 @@ def export_payments_xlsx(
                 status_fa.get(p.get("status", ""), p.get("status", "")),
                 p.get("ref_id") or "-",
                 "بله" if p.get("is_anonymous_public") else "خیر",
-                str(p.get("created_at", ""))[:19].replace("T", " "),
+                to_jalali_datetime_str(p.get("created_at")),
             ]
         )
     return build_xlsx_bytes("تراکنش‌های مالی", headers, rows)
 
 
 def export_event_registrations_xlsx(db: Database, event_id: str) -> bytes:
-    """Export registrations for a specific event as Excel (.xlsx)."""
+    """Export registrations for a specific event as Excel (.xlsx) with Shamsi dates & Persian labels."""
     ev = db.events.find_one({"id": event_id})
     title = ev.get("title", "ثبت‌نام‌ها") if ev else "ثبت‌نام‌ها"
+    field_label_map = {
+        str(f.get("name")): str(f.get("label") or f.get("name"))
+        for f in (ev.get("custom_fields", []) if ev else [])
+        if f.get("name")
+    }
+    reg_status_fa = {
+        "confirmed": "تاییدشده",
+        "checked_in": "حضور ثبت‌شده",
+        "pending_payment": "در انتظار پرداخت",
+        "cancelled": "لغوشده",
+        "pending": "در انتظار بررسی",
+    }
+    pay_status_fa = {
+        "paid": "پرداخت‌شده",
+        "pending": "در انتظار پرداخت",
+        "pending_review": "در انتظار تایید فیش",
+        "not_required": "رایگان",
+        "failed": "ناموفق",
+    }
     headers = [
         "کد پیگیری",
         "نام و نام خانوادگی",
         "موبایل",
         "نوع ثبت‌نام",
         "تعداد نفرات",
-        "وضعیت",
+        "وضعیت ثبت‌نام",
         "وضعیت پرداخت",
-        "توضیحات",
-        "تاریخ ثبت",
+        "پاسخ‌های فرم",
+        "تاریخ ثبت (شمسی)",
     ]
     rows: List[List[Any]] = []
     for r in db.event_registrations.find({"event_id": event_id}).sort("created_at", -1):
+        answers = r.get("custom_answers") or {}
+        if isinstance(answers, dict) and answers:
+            answers_text = " | ".join(
+                f"{field_label_map.get(str(k), str(k))}: {v}" for k, v in answers.items() if v not in (None, "")
+            ) or "-"
+        else:
+            answers_text = "-"
         rows.append(
             [
                 r.get("tracking_code", ""),
@@ -284,32 +327,42 @@ def export_event_registrations_xlsx(db: Database, event_id: str) -> bytes:
                 r.get("mobile", ""),
                 "عضو" if r.get("actor_type") == "user" else "مهمان",
                 int(r.get("seats", 1) or 1),
-                r.get("status", ""),
-                r.get("payment_status", ""),
-                str(r.get("custom_answers", {})),
-                str(r.get("created_at", ""))[:19].replace("T", " "),
+                reg_status_fa.get(str(r.get("status", "")), str(r.get("status", ""))),
+                pay_status_fa.get(str(r.get("payment_status", "")), str(r.get("payment_status", ""))),
+                answers_text,
+                to_jalali_datetime_str(r.get("created_at")),
             ]
         )
     return build_xlsx_bytes(f"ثبت‌نام_{title[:20]}", headers, rows)
 
 
 def export_program_enrollments_xlsx(db: Database, kind: str = "") -> bytes:
-    """Export Youth/Basij program enrollments as Excel (.xlsx)."""
+    """Export Youth/Basij program enrollments as Excel (.xlsx) with Shamsi dates & Persian labels."""
     query: Dict[str, Any] = {}
     if kind in ("youth", "basij"):
         query["kind"] = kind
-    headers = ["بخش", "عنوان برنامه", "نام متقاضی", "موبایل", "پیام / توضیحات", "وضعیت", "تاریخ ثبت"]
+    enroll_status_fa = {
+        "new": "جدید",
+        "pending": "در انتظار بررسی",
+        "reviewed": "بررسی‌شده",
+        "accepted": "تاییدشده",
+        "confirmed": "تاییدشده",
+        "rejected": "ردشده",
+    }
+    headers = ["کد پیگیری", "بخش", "عنوان برنامه", "نام متقاضی", "موبایل", "نوع کاربر", "پیام / توضیحات", "وضعیت", "تاریخ ثبت (شمسی)"]
     rows: List[List[Any]] = []
     for e in db.program_enrollments.find(query).sort("created_at", -1):
         rows.append(
             [
+                e.get("tracking_code", ""),
                 "نوجوانان" if e.get("kind") == "youth" else "بسیج",
                 e.get("program_title", ""),
                 e.get("full_name", ""),
                 e.get("mobile", ""),
-                e.get("note", ""),
-                e.get("status", ""),
-                str(e.get("created_at", ""))[:19].replace("T", " "),
+                "عضو" if e.get("actor_type") == "user" else "مهمان",
+                e.get("note") or "-",
+                enroll_status_fa.get(str(e.get("status") or "registered"), "ثبت‌شده"),
+                to_jalali_datetime_str(e.get("created_at")),
             ]
         )
     return build_xlsx_bytes("اعلام_آمادگی_برنامه‌ها", headers, rows)
