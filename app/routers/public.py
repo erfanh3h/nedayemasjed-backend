@@ -329,6 +329,8 @@ async def upload_public_attachment(
 def list_public_posts(
     category: Optional[str] = None,
     q: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     limit: int = Query(default=20, ge=1, le=100),
     skip: int = Query(default=0, ge=0),
     db: Database = Depends(get_db),
@@ -341,6 +343,9 @@ def list_public_posts(
             {"title": {"$regex": q, "$options": "i"}},
             {"summary": {"$regex": q, "$options": "i"}},
         ]
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
     total = db.posts.count_documents(query)
     items = _clean_list(
         list(
@@ -370,6 +375,8 @@ def get_public_post(slug_or_id: str, db: Database = Depends(get_db)):
 def list_public_events(
     category: Optional[str] = None,
     requires_auth: Optional[bool] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     limit: int = Query(default=20, ge=1, le=100),
     db: Database = Depends(get_db),
 ):
@@ -378,6 +385,9 @@ def list_public_events(
         query["category"] = category
     if requires_auth is not None:
         query["requires_auth"] = requires_auth
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
     items = _clean_list(
         list(db.events.find(query).sort([("is_featured", -1), ("created_at", -1)]).limit(limit))
     )

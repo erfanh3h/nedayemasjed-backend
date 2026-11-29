@@ -134,6 +134,8 @@ def put_admin_settings(
 def list_admin_posts(
     q: Optional[str] = None,
     category: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
@@ -145,6 +147,9 @@ def list_admin_posts(
             {"title": {"$regex": q, "$options": "i"}},
             {"summary": {"$regex": q, "$options": "i"}},
         ]
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
     items = _clean_docs(list(db.posts.find(query).sort("created_at", -1)))
     return {"items": items}
 
@@ -210,13 +215,19 @@ def delete_post(
 
 @router.get("/events")
 def list_admin_events(
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
     # Accessible to event managers and registration moderators
     if not any(p in admin.get("permissions", []) for p in ("*", "events.manage", "registrations.manage")):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی به رویدادها ندارید.")
-    items = _clean_docs(list(db.events.find({}).sort("created_at", -1)))
+    query: Dict[str, Any] = {}
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
+    items = _clean_docs(list(db.events.find(query).sort("created_at", -1)))
     return {"items": items}
 
 
@@ -427,11 +438,7 @@ def list_admin_payments(
             {"full_name": {"$regex": escaped, "$options": "i"}},
             {"mobile": {"$regex": escaped, "$options": "i"}},
         ]
-    date_cond: Dict[str, str] = {}
-    if from_date and _re.match(r"^\d{4}-\d{2}-\d{2}$", from_date.strip()):
-        date_cond["$gte"] = f"{from_date.strip()}T00:00:00"
-    if to_date and _re.match(r"^\d{4}-\d{2}-\d{2}$", to_date.strip()):
-        date_cond["$lte"] = f"{to_date.strip()}T23:59:59.999999+99:99"
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
     items = _clean_docs(list(db.payments.find(query).sort("created_at", -1).limit(300)))
@@ -501,6 +508,25 @@ def list_admin_media(
     return {"items": items}
 
 
+_CONTENT_UPLOAD_PERMS = (
+    "media.manage",
+    "posts.manage",
+    "events.manage",
+    "campaigns.manage",
+    "settings.manage",
+    "submissions.manage",
+    "youth.manage",
+    "basij.manage",
+)
+
+
+def _assert_upload_permission(admin: Dict[str, Any]) -> None:
+    from app.core.permissions import admin_has_permission
+
+    if not any(admin_has_permission(admin, perm) for perm in _CONTENT_UPLOAD_PERMS):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="شما مجوز آپلود فایل را ندارید.")
+
+
 @router.post("/upload-cover", status_code=status.HTTP_201_CREATED)
 async def upload_cover_image(
     file: UploadFile = File(...),
@@ -509,31 +535,61 @@ async def upload_cover_image(
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
-    """Upload a cover image (JPG/PNG/WEBP/GIF) for news, events, or campaigns."""
+    """Upload a cover/profile image (JPG/PNG/WEBP/GIF/SVG) for news, events, campaigns, figures, or settings."""
     from pathlib import Path as _Path
-    from app.core.permissions import has_permission
 
-    allowed_perms = ("media.manage", "posts.manage", "events.manage", "campaigns.manage", "settings.manage")
-    if not any(has_permission(admin, perm) for perm in allowed_perms):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="شما مجوز آپلود تصویر کاور را ندارید.")
+    _assert_upload_permission(admin)
 
     ext = _Path(file.filename or "").suffix.lower()
-    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".bmp", ".avif"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="تنها فایل‌های تصویری استاندارد (JPG, PNG, WEBP, GIF) برای کاور مجاز هستند.",
+            detail="تنها فایل‌های تصویری استاندارد (JPG, PNG, WEBP, GIF, SVG) مجاز هستند.",
         )
 
     doc = await media_service.save_media_file(
         db=db,
         file=file,
-        title=title or "تصویر کاور",
+        title=title or "تصویر شاخص",
         category=category,
-        description="آپلود مستقیم کاور محتوا",
+        description="آپلود مستقیم تصویر از فرم پنل مدیریت",
         is_public_gallery=False,
         uploaded_by=admin["username"],
     )
     record_audit_log(db, admin, "upload_cover", "media", doc["id"], {"category": category, "url": doc["url"]})
+    return doc
+
+
+@router.post("/upload-file", status_code=status.HTTP_201_CREATED)
+async def upload_admin_form_file(
+    file: UploadFile = File(...),
+    category: str = Form(default="attachments"),
+    title: str = Form(default=""),
+    is_public_gallery: bool = Form(default=False),
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    """Upload any safe file type directly from admin forms (e.g., news post attachments, docs, voices, videos)."""
+    _assert_upload_permission(admin)
+
+    doc = await media_service.save_media_file(
+        db=db,
+        file=file,
+        title=title,
+        category=category,
+        description="آپلود مستقیم فایل از فرم پنل مدیریت",
+        is_public_gallery=is_public_gallery,
+        uploaded_by=admin["username"],
+        allow_any_file=True,
+    )
+    record_audit_log(
+        db,
+        admin,
+        "upload_file",
+        "media",
+        doc["id"],
+        {"category": category, "filename": doc["original_filename"], "media_type": doc["media_type"]},
+    )
     return doc
 
 
@@ -544,6 +600,7 @@ async def upload_media(
     category: str = Form(default="general"),
     description: str = Form(default=""),
     is_public_gallery: bool = Form(default=True),
+    allow_any_file: bool = Form(default=True),
     admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
@@ -555,6 +612,7 @@ async def upload_media(
         description=description,
         is_public_gallery=is_public_gallery,
         uploaded_by=admin["username"],
+        allow_any_file=allow_any_file,
     )
     record_audit_log(db, admin, "upload_media", "media", doc["id"], {"filename": doc["original_filename"]})
     return doc
@@ -655,12 +713,17 @@ def toggle_user_active(
 @router.get("/submissions")
 def list_submissions(
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
     if status_filter:
         query["status"] = status_filter
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
     items = _clean_docs(list(db.submissions.find(query).sort("created_at", -1).limit(300)))
     return {"items": items}
 
@@ -1111,10 +1174,12 @@ def get_reports_overview(
 
 @router.get("/reports/payments.csv")
 def download_payments_csv(
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("reports.export")),
     db: Database = Depends(get_db),
 ):
-    csv_text = report_service.export_payments_csv(db)
+    csv_text = report_service.export_payments_csv(db, from_date=from_date, to_date=to_date)
     return Response(
         content=csv_text.encode("utf-8"),
         media_type="text/csv; charset=utf-8",
@@ -1124,10 +1189,12 @@ def download_payments_csv(
 
 @router.get("/reports/payments.xlsx")
 def download_payments_xlsx(
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("reports.export")),
     db: Database = Depends(get_db),
 ):
-    xlsx_bytes = report_service.export_payments_xlsx(db)
+    xlsx_bytes = report_service.export_payments_xlsx(db, from_date=from_date, to_date=to_date)
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1195,10 +1262,16 @@ def update_admin(
 @router.get("/audit-logs")
 def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("system.backup")),
     db: Database = Depends(get_db),
 ):
-    items = _clean_docs(list(db.audit_logs.find({}).sort("created_at", -1).limit(limit)))
+    query: Dict[str, Any] = {}
+    date_cond = report_service.build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
+    items = _clean_docs(list(db.audit_logs.find(query).sort("created_at", -1).limit(limit)))
     return {"items": items}
 
 

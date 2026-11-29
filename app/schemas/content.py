@@ -1,7 +1,18 @@
-"""News, announcements, and Eitaa-linked content schemas."""
+"""News, announcements, and Eitaa-linked channel-style post schemas."""
 
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
+
+
+class PostAttachment(BaseModel):
+    id: str = ""
+    url: str = Field(..., min_length=1, max_length=500)
+    title: str = Field(default="", max_length=200)
+    original_filename: str = Field(default="", max_length=255)
+    file_type: Literal["image", "audio", "video", "document", "file"] = "file"
+    mime_type: str = Field(default="application/octet-stream", max_length=140)
+    size_bytes: int = Field(default=0, ge=0)
+    caption: str = Field(default="", max_length=300)
 
 
 class PostCreate(BaseModel):
@@ -11,6 +22,7 @@ class PostCreate(BaseModel):
     content: str = Field(..., min_length=1)
     category: Literal["news", "announcement", "speech", "cultural", "eitaa"] = "news"
     cover_image_url: str = ""
+    attachments: List[PostAttachment] = Field(default_factory=list)
     tags: List[str] = Field(default_factory=list)
     eitaa_message_url: str = ""
     is_pinned: bool = False
@@ -25,6 +37,7 @@ class PostUpdate(BaseModel):
     content: Optional[str] = None
     category: Optional[Literal["news", "announcement", "speech", "cultural", "eitaa"]] = None
     cover_image_url: Optional[str] = None
+    attachments: Optional[List[PostAttachment]] = None
     tags: Optional[List[str]] = None
     eitaa_message_url: Optional[str] = None
     is_pinned: Optional[bool] = None

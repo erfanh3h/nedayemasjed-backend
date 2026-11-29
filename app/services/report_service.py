@@ -94,7 +94,31 @@ def build_overview_report(db: Database) -> Dict[str, Any]:
     }
 
 
-def export_payments_csv(db: Database) -> str:
+def normalize_date_range(from_date: str | None, to_date: str | None) -> tuple[str | None, str | None]:
+    """Validate YYYY-MM-DD bounds and ensure from_date <= to_date."""
+    clean_from = from_date.strip() if _is_iso_date(from_date) else None
+    clean_to = to_date.strip() if _is_iso_date(to_date) else None
+    if clean_from and clean_to and clean_from > clean_to:
+        clean_from, clean_to = clean_to, clean_from
+    return clean_from, clean_to
+
+
+def build_created_at_range_filter(from_date: str | None, to_date: str | None) -> Dict[str, str]:
+    """Return a MongoDB range condition dict for ISO-8601 string timestamps."""
+    clean_from, clean_to = normalize_date_range(from_date, to_date)
+    cond: Dict[str, str] = {}
+    if clean_from:
+        cond["$gte"] = f"{clean_from}T00:00:00"
+    if clean_to:
+        cond["$lte"] = f"{clean_to}T23:59:59.999999+99:99"
+    return cond
+
+
+def export_payments_csv(
+    db: Database,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> str:
     """Return UTF-8 BOM CSV string of payments so Persian opens cleanly in Excel."""
     output = io.StringIO()
     output.write("\ufeff")
@@ -113,7 +137,11 @@ def export_payments_csv(db: Database) -> str:
             "تاریخ ثبت",
         ]
     )
-    for p in db.payments.find({}).sort("created_at", -1):
+    query: Dict[str, Any] = {}
+    date_cond = build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
+    for p in db.payments.find(query).sort("created_at", -1):
         writer.writerow(
             [
                 p.get("tracking_code", ""),
@@ -172,8 +200,12 @@ def build_xlsx_bytes(sheet_title: str, headers: List[str], rows: List[List[Any]]
     return buf.getvalue()
 
 
-def export_payments_xlsx(db: Database) -> bytes:
-    """Export all payments as formatted Persian Excel workbook."""
+def export_payments_xlsx(
+    db: Database,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> bytes:
+    """Export all payments (optionally filtered by date range) as formatted Persian Excel workbook."""
     status_fa = {
         "paid": "پرداخت شده",
         "pending": "در انتظار",
@@ -196,7 +228,11 @@ def export_payments_xlsx(db: Database) -> bytes:
         "تاریخ ثبت",
     ]
     rows: List[List[Any]] = []
-    for p in db.payments.find({}).sort("created_at", -1):
+    query: Dict[str, Any] = {}
+    date_cond = build_created_at_range_filter(from_date, to_date)
+    if date_cond:
+        query["created_at"] = date_cond
+    for p in db.payments.find(query).sort("created_at", -1):
         pm = p.get("payment_method") or p.get("method") or p.get("gateway", "")
         method_label = (
             "پرداخت نقدی در مسجد"
@@ -301,8 +337,7 @@ def build_public_transparency_report(
     all_paid = list(db.payments.find({"status": "paid"}))
 
     # Optional safe ISO date range filtering (YYYY-MM-DD prefix comparison)
-    clean_from = from_date.strip() if _is_iso_date(from_date) else None
-    clean_to = to_date.strip() if _is_iso_date(to_date) else None
+    clean_from, clean_to = normalize_date_range(from_date, to_date)
     clean_purpose = purpose if purpose in ("donation", "event") else None
 
     date_filtered: List[Dict[str, Any]] = []

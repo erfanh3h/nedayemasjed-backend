@@ -9,7 +9,7 @@ from app.schemas.common import normalize_mobile
 class CustomFieldSchema(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     label: str = Field(..., min_length=1, max_length=100)
-    field_type: Literal["text", "number", "date", "select", "checkbox", "textarea", "file", "image"] = "text"
+    field_type: Literal["text", "number", "date", "date_range", "select", "checkbox", "textarea", "file", "image"] = "text"
     required: bool = False
     options: List[str] = Field(default_factory=list)
     placeholder: str = ""
