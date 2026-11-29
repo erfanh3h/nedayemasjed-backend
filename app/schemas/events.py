@@ -1,0 +1,73 @@
+"""Event, dynamic registration form, and attendance schemas."""
+
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.common import normalize_mobile
+
+
+class CustomFieldSchema(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    label: str = Field(..., min_length=1, max_length=100)
+    field_type: Literal["text", "number", "select", "checkbox", "textarea"] = "text"
+    required: bool = False
+    options: List[str] = Field(default_factory=list)
+    placeholder: str = ""
+
+
+class EventCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    slug: Optional[str] = Field(default=None, max_length=220)
+    summary: str = Field(default="", max_length=400)
+    description: str = Field(default="")
+    category: Literal["ceremony", "class", "volunteer", "conference", "camp"] = "ceremony"
+    location: str = Field(default="صحن اصلی مسجد", max_length=200)
+    start_at: str = Field(..., min_length=4, max_length=60)
+    end_at: str = Field(default="", max_length=60)
+    capacity: int = Field(default=0, ge=0)  # 0 = unlimited
+    requires_auth: bool = False  # True = only logged-in users can register/act
+    is_paid: bool = False
+    price_toman: int = Field(default=0, ge=0)
+    action_label: str = Field(default="ثبت‌نام در رویداد", max_length=80)
+    cover_image_url: str = ""
+    custom_fields: List[CustomFieldSchema] = Field(default_factory=list)
+    status: Literal["published", "draft", "closed"] = "published"
+    is_featured: bool = False
+
+
+class EventUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    slug: Optional[str] = None
+    summary: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[Literal["ceremony", "class", "volunteer", "conference", "camp"]] = None
+    location: Optional[str] = None
+    start_at: Optional[str] = None
+    end_at: Optional[str] = None
+    capacity: Optional[int] = Field(default=None, ge=0)
+    requires_auth: Optional[bool] = None
+    is_paid: Optional[bool] = None
+    price_toman: Optional[int] = Field(default=None, ge=0)
+    action_label: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    custom_fields: Optional[List[CustomFieldSchema]] = None
+    status: Optional[Literal["published", "draft", "closed"]] = None
+    is_featured: Optional[bool] = None
+
+
+class EventRegistrationRequest(BaseModel):
+    guest_name: Optional[str] = Field(default=None, max_length=100)
+    guest_mobile: Optional[str] = None
+    note: str = Field(default="", max_length=500)
+    answers: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("guest_mobile")
+    @classmethod
+    def validate_guest_mobile(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        return normalize_mobile(v)
+
+
+class EventRegistrationStatusUpdate(BaseModel):
+    status: Literal["confirmed", "pending_payment", "cancelled", "checked_in"]

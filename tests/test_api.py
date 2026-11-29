@@ -1,0 +1,185 @@
+"""End-to-end API tests covering auth, guest actions, dynamic settings, payments, media, and reports."""
+
+
+def _admin_headers(client):
+    res = client.post(
+        "/api/admin/auth/login",
+        json={"username": "admin", "password": "admin123456"},
+    )
+    assert res.status_code == 200, res.text
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_health_and_seeded_home(client):
+    res = client.get("/health")
+    assert res.status_code == 200
+    assert res.json()["status"] == "ok"
+
+    home = client.get("/api/public/home")
+    assert home.status_code == 200
+    data = home.json()
+    assert data["settings"]["site_name"] == "ندای مسجد"
+    assert len(data["posts"]) >= 1
+    assert len(data["events"]) >= 2
+    assert len(data["campaigns"]) >= 1
+
+
+def test_admin_can_customize_site_settings_dynamically(client):
+    headers = _admin_headers(client)
+    res = client.put(
+        "/api/admin/settings",
+        headers=headers,
+        json={
+            "site_name": "ندای مسجد امام سجاد",
+            "prayer_times": {
+                "city": "مشهد",
+                "fajr": "04:50",
+                "sunrise": "06:20",
+                "dhuhr": "11:45",
+                "asr": "14:55",
+                "maghrib": "17:20",
+                "isha": "18:30",
+                "note": "به‌روزرسانی از پنل",
+            },
+        },
+    )
+    assert res.status_code == 200
+    pub = client.get("/api/public/settings").json()
+    assert pub["site_name"] == "ندای مسجد امام سجاد"
+    assert pub["prayer_times"]["city"] == "مشهد"
+
+
+def test_public_user_register_otp_and_profile(client):
+    # Register
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "محمد رضایی",
+            "mobile": "۰۹۱۲۳۴۵۶۷۸۹",
+            "password": "secret123",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+    token = reg.json()["access_token"]
+    assert reg.json()["user"]["mobile"] == "09123456789"
+
+    # OTP flow (MongoDB-backed, no Redis)
+    otp_req = client.post("/api/auth/otp/request", json={"mobile": "09120001122"})
+    assert otp_req.status_code == 200
+    code = otp_req.json()["sandbox_code"]
+
+    otp_verify = client.post(
+        "/api/auth/otp/verify",
+        json={"mobile": "09120001122", "code": code, "full_name": "زهرا کریمی"},
+    )
+    assert otp_verify.status_code == 200
+    assert otp_verify.json()["user"]["full_name"] == "زهرا کریمی"
+
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["user"]["full_name"] == "محمد رضایی"
+
+
+def test_guest_vs_logged_in_event_registration(client):
+    # 1. Guest CANNOT register for requires_auth=True event
+    auth_evt = client.post(
+        "/api/public/events/khadem-volunteer-team/register",
+        json={"guest_name": "علی مهمان", "guest_mobile": "09121112233", "answers": {"committee": "تیم رسانه و ایتا"}},
+    )
+    assert auth_evt.status_code == 401
+
+    # 2. Logged-in user CAN register for requires_auth=True event
+    user_reg = client.post(
+        "/api/auth/register",
+        json={"full_name": "علی حسینی", "mobile": "09121112233", "password": "password123"},
+    )
+    user_headers = {"Authorization": f"Bearer {user_reg.json()['access_token']}"}
+    ok_evt = client.post(
+        "/api/public/events/khadem-volunteer-team/register",
+        headers=user_headers,
+        json={"answers": {"committee": "تیم رسانه و ایتا"}},
+    )
+    assert ok_evt.status_code == 200, ok_evt.text
+    assert ok_evt.json()["registration"]["actor_type"] == "user"
+
+    # 3. Guest WITHOUT name/mobile is rejected on guest-allowed event
+    bad_guest = client.post(
+        "/api/public/events/weekly-tavasol-ceremony/register",
+        json={"note": "بدون مشخصات"},
+    )
+    assert bad_guest.status_code == 422
+
+    # 4. Guest WITH name + mobile succeeds on guest-allowed event
+    good_guest = client.post(
+        "/api/public/events/weekly-tavasol-ceremony/register",
+        json={"guest_name": "حسین احمدی", "guest_mobile": "09351234567", "answers": {"companions_count": 2}},
+    )
+    assert good_guest.status_code == 200, good_guest.text
+    reg_data = good_guest.json()["registration"]
+    assert reg_data["actor_type"] == "guest"
+    assert reg_data["mobile"] == "09351234567"
+
+    # Tracking lookup works for guests too
+    track = client.get(f"/api/public/track/{reg_data['tracking_code']}")
+    assert track.status_code == 200
+    assert track.json()["status"] == "confirmed"
+
+
+def test_guest_donation_payment_and_reports(client):
+    campaigns = client.get("/api/public/campaigns").json()["items"]
+    camp = campaigns[0]
+    initial_collected = camp["collected_amount_toman"]
+
+    init_res = client.post(
+        "/api/payments/initiate",
+        json={
+            "purpose": "donation",
+            "target_id": camp["id"],
+            "amount_toman": 200000,
+            "guest_name": "مریم سادات",
+            "guest_mobile": "09198887766",
+        },
+    )
+    assert init_res.status_code == 200, init_res.text
+    authority = init_res.json()["authority"]
+
+    verify_1 = client.post("/api/payments/verify", json={"authority": authority, "status": "OK"})
+    assert verify_1.status_code == 200
+    assert verify_1.json()["payment"]["status"] == "paid"
+
+    # Idempotent verify should NOT double-credit
+    verify_2 = client.post("/api/payments/verify", json={"authority": authority, "status": "OK"})
+    assert verify_2.json()["already_verified"] is True
+
+    updated_camp = [c for c in client.get("/api/public/campaigns").json()["items"] if c["id"] == camp["id"]][0]
+    assert updated_camp["collected_amount_toman"] == initial_collected + 200000
+
+    headers = _admin_headers(client)
+    report = client.get("/api/admin/reports/overview", headers=headers)
+    assert report.status_code == 200
+    assert report.json()["kpis"]["total_donations_toman"] >= 200000
+    assert report.json()["actor_breakdown"]["payments"]["guest"] >= 1
+
+    csv_res = client.get("/api/admin/reports/payments.csv", headers=headers)
+    assert csv_res.status_code == 200
+    assert "NDY-PAY-" in csv_res.text
+
+
+def test_local_media_upload_and_delete(client):
+    headers = _admin_headers(client)
+    upload = client.post(
+        "/api/admin/media/upload",
+        headers=headers,
+        files={"file": ("banner.png", b"\x89PNG\r\n\x1a\nfake", "image/png")},
+        data={"title": "بنر مراسم", "category": "banner", "is_public_gallery": "true"},
+    )
+    assert upload.status_code == 201, upload.text
+    media = upload.json()
+    assert media["url"].startswith("/media/image/")
+
+    pub_media = client.get("/api/public/media").json()["items"]
+    assert any(m["id"] == media["id"] for m in pub_media)
+
+    del_res = client.delete(f"/api/admin/media/{media['id']}", headers=headers)
+    assert del_res.status_code == 200

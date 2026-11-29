@@ -1,0 +1,596 @@
+"""Admin panel API routes: auth, dynamic settings, content, events, media, payments, reports, and RBAC."""
+
+import json
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
+from pymongo.database import Database
+
+from app.core.database import get_db
+from app.core.security import (
+    get_current_admin,
+    hash_password,
+    require_admin_roles,
+    utc_now,
+    verify_password,
+)
+from app.schemas.auth import (
+    AdminCreateRequest,
+    AdminLoginRequest,
+    AdminUpdateRequest,
+    ChangePasswordRequest,
+)
+from app.schemas.common import new_id, slugify_text
+from app.schemas.content import PostCreate, PostUpdate
+from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
+from app.schemas.media import MediaUpdateRequest
+from app.schemas.payments import CampaignCreate, CampaignUpdate
+from app.schemas.settings import SiteSettingsPatch
+from app.schemas.submissions import SubmissionUpdate
+from app.services import auth_service, event_service, media_service, report_service
+from app.services.audit_service import record_audit_log
+from app.services.settings_service import get_site_settings, update_site_settings
+
+router = APIRouter(prefix="/api/admin", tags=["Admin Panel"])
+
+
+def _clean_docs(docs):
+    for d in docs:
+        d.pop("_id", None)
+    return docs
+
+
+def _unique_slug(db: Database, collection_name: str, desired_slug: str, exclude_id: Optional[str] = None) -> str:
+    slug = desired_slug
+    counter = 1
+    while True:
+        query: Dict[str, Any] = {"slug": slug}
+        if exclude_id:
+            query["id"] = {"$ne": exclude_id}
+        if not db[collection_name].find_one(query):
+            return slug
+        counter += 1
+        slug = f"{desired_slug}-{counter}"
+
+
+# ----------------- Admin Auth -----------------
+
+
+@router.post("/auth/login")
+def admin_login(req: AdminLoginRequest, db: Database = Depends(get_db)):
+    return auth_service.authenticate_admin(db, req.username, req.password)
+
+
+@router.get("/auth/me")
+def admin_me(admin: Dict[str, Any] = Depends(get_current_admin)):
+    return {"admin": admin}
+
+
+@router.post("/auth/change-password")
+def admin_change_password(
+    req: ChangePasswordRequest,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    doc = db.admins.find_one({"id": admin["id"]})
+    if not doc or not verify_password(req.current_password, doc.get("password_hash", "")):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="رمز عبور فعلی صحیح نیست.")
+    db.admins.update_one({"id": admin["id"]}, {"$set": {"password_hash": hash_password(req.new_password)}})
+    record_audit_log(db, admin, "change_password", "admin", admin["id"])
+    return {"updated": True}
+
+
+# ----------------- Dynamic Site Settings -----------------
+
+
+@router.get("/settings")
+def get_admin_settings(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    return get_site_settings(db, public_only=False)
+
+
+@router.put("/settings")
+def put_admin_settings(
+    patch: SiteSettingsPatch,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    updated = update_site_settings(db, patch)
+    record_audit_log(db, admin, "update_site_settings", "site_settings", "global_site_settings")
+    return updated
+
+
+# ----------------- Posts / News -----------------
+
+
+@router.get("/posts")
+def list_admin_posts(
+    q: Optional[str] = None,
+    category: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if category:
+        query["category"] = category
+    if q:
+        query["$or"] = [
+            {"title": {"$regex": q, "$options": "i"}},
+            {"summary": {"$regex": q, "$options": "i"}},
+        ]
+    items = _clean_docs(list(db.posts.find(query).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/posts", status_code=status.HTTP_201_CREATED)
+def create_post(
+    req: PostCreate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    now = utc_now().isoformat()
+    base_slug = req.slug.strip() if req.slug else slugify_text(req.title, "post")
+    slug = _unique_slug(db, "posts", base_slug)
+    doc = req.model_dump()
+    doc["id"] = new_id("pst")
+    doc["slug"] = slug
+    doc["views_count"] = 0
+    doc["created_at"] = now
+    doc["updated_at"] = now
+    db.posts.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_post", "post", doc["id"], {"title": doc["title"]})
+    return doc
+
+
+@router.put("/posts/{post_id}")
+def update_post(
+    post_id: str,
+    req: PostUpdate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    post = db.posts.find_one({"id": post_id})
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="مطلب یافت نشد.")
+    updates = req.model_dump(exclude_unset=True)
+    if "slug" in updates and updates["slug"]:
+        updates["slug"] = _unique_slug(db, "posts", updates["slug"].strip(), exclude_id=post_id)
+    updates["updated_at"] = utc_now().isoformat()
+    db.posts.update_one({"id": post_id}, {"$set": updates})
+    updated = db.posts.find_one({"id": post_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_post", "post", post_id)
+    return updated
+
+
+@router.delete("/posts/{post_id}")
+def delete_post(
+    post_id: str,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    res = db.posts.delete_one({"id": post_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="مطلب یافت نشد.")
+    record_audit_log(db, admin, "delete_post", "post", post_id)
+    return {"deleted": True}
+
+
+# ----------------- Events & Registrations -----------------
+
+
+@router.get("/events")
+def list_admin_events(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.events.find({}).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/events", status_code=status.HTTP_201_CREATED)
+def create_event(
+    req: EventCreate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    evt = event_service.create_event(db, req)
+    record_audit_log(db, admin, "create_event", "event", evt["id"], {"title": evt["title"]})
+    return evt
+
+
+@router.put("/events/{event_id}")
+def update_event(
+    event_id: str,
+    req: EventUpdate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    evt = event_service.update_event(db, event_id, req)
+    record_audit_log(db, admin, "update_event", "event", event_id)
+    return evt
+
+
+@router.delete("/events/{event_id}")
+def delete_event(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    res = db.events.delete_one({"id": event_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
+    db.event_registrations.delete_many({"event_id": event_id})
+    record_audit_log(db, admin, "delete_event", "event", event_id)
+    return {"deleted": True}
+
+
+@router.get("/events/{event_id}/registrations")
+def list_event_registrations(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(
+        list(db.event_registrations.find({"event_id": event_id}).sort("created_at", -1))
+    )
+    return {"items": items}
+
+
+@router.patch("/registrations/{reg_id}")
+def update_registration_status(
+    reg_id: str,
+    req: EventRegistrationStatusUpdate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    reg = db.event_registrations.find_one({"id": reg_id})
+    if not reg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ثبت‌نام یافت نشد.")
+    old_active = reg.get("status") in ("confirmed", "checked_in")
+    new_active = req.status in ("confirmed", "checked_in")
+    db.event_registrations.update_one({"id": reg_id}, {"$set": {"status": req.status}})
+    if old_active != new_active:
+        delta = 1 if new_active else -1
+        db.events.update_one({"id": reg["event_id"]}, {"$inc": {"registered_count": delta}})
+    updated = db.event_registrations.find_one({"id": reg_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_registration_status", "registration", reg_id, {"status": req.status})
+    return updated
+
+
+# ----------------- Campaigns & Payments -----------------
+
+
+@router.get("/campaigns")
+def list_admin_campaigns(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.campaigns.find({}).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/campaigns", status_code=status.HTTP_201_CREATED)
+def create_campaign(
+    req: CampaignCreate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor", "accountant")),
+    db: Database = Depends(get_db),
+):
+    now = utc_now().isoformat()
+    base_slug = req.slug.strip() if req.slug else slugify_text(req.title, "campaign")
+    slug = _unique_slug(db, "campaigns", base_slug)
+    doc = req.model_dump()
+    doc["id"] = new_id("cmp")
+    doc["slug"] = slug
+    doc["collected_amount_toman"] = 0
+    doc["created_at"] = now
+    doc["updated_at"] = now
+    db.campaigns.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_campaign", "campaign", doc["id"], {"title": doc["title"]})
+    return doc
+
+
+@router.put("/campaigns/{campaign_id}")
+def update_campaign(
+    campaign_id: str,
+    req: CampaignUpdate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor", "accountant")),
+    db: Database = Depends(get_db),
+):
+    camp = db.campaigns.find_one({"id": campaign_id})
+    if not camp:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پویش یافت نشد.")
+    updates = req.model_dump(exclude_unset=True)
+    if "slug" in updates and updates["slug"]:
+        updates["slug"] = _unique_slug(db, "campaigns", updates["slug"].strip(), exclude_id=campaign_id)
+    updates["updated_at"] = utc_now().isoformat()
+    db.campaigns.update_one({"id": campaign_id}, {"$set": updates})
+    updated = db.campaigns.find_one({"id": campaign_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_campaign", "campaign", campaign_id)
+    return updated
+
+
+@router.delete("/campaigns/{campaign_id}")
+def delete_campaign(
+    campaign_id: str,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "accountant")),
+    db: Database = Depends(get_db),
+):
+    res = db.campaigns.delete_one({"id": campaign_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پویش یافت نشد.")
+    record_audit_log(db, admin, "delete_campaign", "campaign", campaign_id)
+    return {"deleted": True}
+
+
+@router.get("/payments")
+def list_admin_payments(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    actor_type: Optional[str] = None,
+    q: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if status_filter:
+        query["status"] = status_filter
+    if actor_type:
+        query["actor_type"] = actor_type
+    if q:
+        query["$or"] = [
+            {"tracking_code": {"$regex": q, "$options": "i"}},
+            {"full_name": {"$regex": q, "$options": "i"}},
+            {"mobile": {"$regex": q, "$options": "i"}},
+        ]
+    items = _clean_docs(list(db.payments.find(query).sort("created_at", -1).limit(300)))
+    return {"items": items}
+
+
+# ----------------- Local Media Library -----------------
+
+
+@router.get("/media")
+def list_admin_media(
+    media_type: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if media_type:
+        query["media_type"] = media_type
+    items = _clean_docs(list(db.media_files.find(query).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/media/upload", status_code=status.HTTP_201_CREATED)
+async def upload_media(
+    file: UploadFile = File(...),
+    title: str = Form(default=""),
+    category: str = Form(default="general"),
+    description: str = Form(default=""),
+    is_public_gallery: bool = Form(default=True),
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    doc = await media_service.save_media_file(
+        db=db,
+        file=file,
+        title=title,
+        category=category,
+        description=description,
+        is_public_gallery=is_public_gallery,
+        uploaded_by=admin["username"],
+    )
+    record_audit_log(db, admin, "upload_media", "media", doc["id"], {"filename": doc["original_filename"]})
+    return doc
+
+
+@router.put("/media/{media_id}")
+def update_media_meta(
+    media_id: str,
+    req: MediaUpdateRequest,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    if not db.media_files.find_one({"id": media_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رسانه یافت نشد.")
+    updates = req.model_dump(exclude_unset=True)
+    if updates:
+        db.media_files.update_one({"id": media_id}, {"$set": updates})
+    updated = db.media_files.find_one({"id": media_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    return updated
+
+
+@router.delete("/media/{media_id}")
+def delete_media(
+    media_id: str,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    media_service.delete_media_file(db, media_id)
+    record_audit_log(db, admin, "delete_media", "media", media_id)
+    return {"deleted": True}
+
+
+# ----------------- Users & Guest Submissions -----------------
+
+
+@router.get("/users")
+def list_users(
+    q: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if q:
+        query["$or"] = [
+            {"full_name": {"$regex": q, "$options": "i"}},
+            {"mobile": {"$regex": q, "$options": "i"}},
+        ]
+    users = list(db.users.find(query).sort("created_at", -1).limit(300))
+    for u in users:
+        u.pop("_id", None)
+        u.pop("password_hash", None)
+    return {"items": users}
+
+
+@router.patch("/users/{user_id}/toggle-active")
+def toggle_user_active(
+    user_id: str,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    user = db.users.find_one({"id": user_id})
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر یافت نشد.")
+    new_state = not bool(user.get("is_active", True))
+    db.users.update_one({"id": user_id}, {"$set": {"is_active": new_state}})
+    record_audit_log(db, admin, "toggle_user_active", "user", user_id, {"is_active": new_state})
+    return {"id": user_id, "is_active": new_state}
+
+
+@router.get("/submissions")
+def list_submissions(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if status_filter:
+        query["status"] = status_filter
+    items = _clean_docs(list(db.submissions.find(query).sort("created_at", -1).limit(300)))
+    return {"items": items}
+
+
+@router.patch("/submissions/{submission_id}")
+def update_submission(
+    submission_id: str,
+    req: SubmissionUpdate,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin", "editor")),
+    db: Database = Depends(get_db),
+):
+    if not db.submissions.find_one({"id": submission_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="درخواست یافت نشد.")
+    updates = req.model_dump(exclude_unset=True)
+    if updates:
+        db.submissions.update_one({"id": submission_id}, {"$set": updates})
+    updated = db.submissions.find_one({"id": submission_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_submission", "submission", submission_id)
+    return updated
+
+
+# ----------------- Reports & Exports -----------------
+
+
+@router.get("/reports/overview")
+def get_reports_overview(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    return report_service.build_overview_report(db)
+
+
+@router.get("/reports/payments.csv")
+def download_payments_csv(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    csv_text = report_service.export_payments_csv(db)
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="nedayemasjed-payments.csv"'},
+    )
+
+
+# ----------------- Admin Accounts, Audit Logs & Backup -----------------
+
+
+@router.get("/admins")
+def list_admins(
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    items = list(db.admins.find({}).sort("created_at", -1))
+    for a in items:
+        a.pop("_id", None)
+        a.pop("password_hash", None)
+    return {"items": items}
+
+
+@router.post("/admins", status_code=status.HTTP_201_CREATED)
+def create_admin(
+    req: AdminCreateRequest,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    created = auth_service.create_admin_account(db, req)
+    record_audit_log(db, admin, "create_admin", "admin", created["id"], {"username": created["username"]})
+    return created
+
+
+@router.put("/admins/{target_admin_id}")
+def update_admin(
+    target_admin_id: str,
+    req: AdminUpdateRequest,
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    updated = auth_service.update_admin_account(db, target_admin_id, req)
+    record_audit_log(db, admin, "update_admin", "admin", target_admin_id)
+    return updated
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.audit_logs.find({}).sort("created_at", -1).limit(limit)))
+    return {"items": items}
+
+
+@router.get("/system/backup")
+def export_json_backup(
+    admin: Dict[str, Any] = Depends(require_admin_roles("superadmin")),
+    db: Database = Depends(get_db),
+):
+    collections = [
+        "site_settings",
+        "posts",
+        "events",
+        "event_registrations",
+        "campaigns",
+        "payments",
+        "media_files",
+        "submissions",
+        "users",
+    ]
+    payload: Dict[str, Any] = {"exported_at": utc_now().isoformat(), "collections": {}}
+    for col in collections:
+        docs = _clean_docs(list(db[col].find({})))
+        if col == "users":
+            for d in docs:
+                d.pop("password_hash", None)
+        payload["collections"][col] = docs
+
+    record_audit_log(db, admin, "export_backup", "system", "backup")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="nedayemasjed-backup.json"'},
+    )

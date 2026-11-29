@@ -1,0 +1,94 @@
+"""Public user authentication, OTP, profile, and personal activity history routes."""
+
+from typing import Any, Dict
+from fastapi import APIRouter, Depends
+from pymongo.database import Database
+
+from app.core.database import get_db
+from app.core.security import get_current_user, utc_now
+from app.schemas.auth import (
+    OtpRequestSchema,
+    OtpVerifySchema,
+    UserLoginRequest,
+    UserProfileUpdate,
+    UserRegisterRequest,
+)
+from app.services import auth_service
+
+router = APIRouter(prefix="/api/auth", tags=["Public Auth"])
+
+
+def _strip_mongo_ids(docs):
+    for d in docs:
+        d.pop("_id", None)
+    return docs
+
+
+@router.post("/register")
+def register(req: UserRegisterRequest, db: Database = Depends(get_db)):
+    return auth_service.register_public_user(db, req)
+
+
+@router.post("/login")
+def login(req: UserLoginRequest, db: Database = Depends(get_db)):
+    return auth_service.login_public_user(db, req)
+
+
+@router.post("/otp/request")
+def request_otp(req: OtpRequestSchema, db: Database = Depends(get_db)):
+    return auth_service.request_otp(db, req.mobile)
+
+
+@router.post("/otp/verify")
+def verify_otp(req: OtpVerifySchema, db: Database = Depends(get_db)):
+    return auth_service.verify_otp_and_login(db, req.mobile, req.code, req.full_name)
+
+
+@router.get("/me")
+def get_me(user: Dict[str, Any] = Depends(get_current_user)):
+    return {"user": user}
+
+
+@router.put("/me")
+def update_me(
+    req: UserProfileUpdate,
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    updates: Dict[str, Any] = {"updated_at": utc_now().isoformat()}
+    if req.full_name is not None:
+        updates["full_name"] = req.full_name.strip()
+    if req.email is not None:
+        updates["email"] = req.email.strip() or None
+    db.users.update_one({"id": user["id"]}, {"$set": updates})
+    fresh = db.users.find_one({"id": user["id"]})
+    assert fresh is not None
+    fresh.pop("_id", None)
+    fresh.pop("password_hash", None)
+    return {"user": fresh}
+
+
+@router.get("/me/registrations")
+def my_registrations(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    items = list(
+        db.event_registrations.find(
+            {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+        ).sort("created_at", -1)
+    )
+    return {"items": _strip_mongo_ids(items)}
+
+
+@router.get("/me/payments")
+def my_payments(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    items = list(
+        db.payments.find(
+            {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+        ).sort("created_at", -1)
+    )
+    return {"items": _strip_mongo_ids(items)}

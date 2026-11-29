@@ -1,0 +1,56 @@
+"""Donation campaign and payment transaction schemas."""
+
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.common import normalize_mobile
+
+
+class CampaignCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    slug: Optional[str] = Field(default=None, max_length=220)
+    description: str = Field(default="")
+    category: Literal["charity", "construction", "nazr", "cultural", "general"] = "charity"
+    cover_image_url: str = ""
+    goal_amount_toman: int = Field(default=0, ge=0)
+    preset_amounts: List[int] = Field(default_factory=lambda: [50000, 100000, 200000, 500000])
+    allow_guest: bool = True
+    is_active: bool = True
+    is_featured: bool = False
+
+
+class CampaignUpdate(BaseModel):
+    title: Optional[str] = None
+    slug: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[Literal["charity", "construction", "nazr", "cultural", "general"]] = None
+    cover_image_url: Optional[str] = None
+    goal_amount_toman: Optional[int] = Field(default=None, ge=0)
+    preset_amounts: Optional[List[int]] = None
+    allow_guest: Optional[bool] = None
+    is_active: Optional[bool] = None
+    is_featured: Optional[bool] = None
+
+
+class PaymentInitiateRequest(BaseModel):
+    purpose: Literal["donation", "event"] = "donation"
+    target_id: str = Field(..., min_length=1)
+    amount_toman: int = Field(..., ge=1000, le=500000000)
+    description: str = Field(default="", max_length=300)
+    guest_name: Optional[str] = Field(default=None, max_length=100)
+    guest_mobile: Optional[str] = None
+    is_anonymous_public: bool = False
+    callback_url: Optional[str] = None
+
+    @field_validator("guest_mobile")
+    @classmethod
+    def validate_guest_mobile(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        return normalize_mobile(v)
+
+
+class PaymentVerifyRequest(BaseModel):
+    authority: str = Field(..., min_length=3)
+    status: Literal["OK", "NOK"] = "OK"
+    ref_id: Optional[str] = None
