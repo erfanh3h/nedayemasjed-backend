@@ -240,7 +240,11 @@ def seed_initial_data(db: Database) -> None:
         ]
         db.campaigns.insert_many(starter_campaigns)
 
-    # 6. Starter Zikr Counter
+    # 6. Migrate legacy English starter campaign categories if present
+    db.campaigns.update_many({"category": "charity"}, {"$set": {"category": "کمک مومنانه و خیریه"}})
+    db.campaigns.update_many({"category": "construction"}, {"$set": {"category": "عمران و تجهیز مسجد"}})
+
+    # 7. Starter Zikr Counter
     if not db.zikr_stats.find_one({"key": "global_salavat"}):
         db.zikr_stats.insert_one(
             {

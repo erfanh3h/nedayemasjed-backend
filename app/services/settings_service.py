@@ -64,6 +64,14 @@ def _merge_defaults(doc: Dict[str, Any]) -> Dict[str, Any]:
     merged_features = dict(defaults["features"])
     merged_features.update(doc.get("features") or {})
     doc["features"] = merged_features
+
+    # Ensure newly introduced homepage sections (zikr_counter, qa_highlights) appear in older DBs
+    existing_sections = list(doc.get("home_sections") or [])
+    existing_types = {s.get("type") for s in existing_sections}
+    for def_sec in defaults["home_sections"]:
+        if def_sec["type"] not in existing_types:
+            existing_sections.append(def_sec)
+    doc["home_sections"] = existing_sections
     return doc
 
 
