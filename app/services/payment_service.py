@@ -402,6 +402,7 @@ def record_cash_payment(
         allow_guest_global=True,
     )
     now = utc_now().isoformat()
+    effective_time = f"{req.payment_date}T12:00:00+00:00" if getattr(req, "payment_date", None) else now
     tracking_code = f"NDY-CSH-{uuid.uuid4().hex[:8].upper()}"
     ref_id = req.receipt_number.strip() or f"CASH-{uuid.uuid4().hex[:6].upper()}"
     donor_name = req.donor_name.strip() or "خیر محترم (پرداخت حضوری)"
@@ -428,8 +429,8 @@ def record_cash_payment(
         "recorded_by_admin": admin.get("username", ""),
         "status": "paid",
         "admin_note": req.description.strip(),
-        "created_at": now,
-        "verified_at": now,
+        "created_at": effective_time,
+        "verified_at": effective_time,
     }
     db.payments.insert_one(payment_doc)
 

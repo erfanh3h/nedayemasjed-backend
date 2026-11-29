@@ -13,7 +13,7 @@ from app.schemas.community import ProgramEnrollRequest
 from app.schemas.events import EventRegistrationRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
-from app.services import event_service, quran_service, resolve_actor
+from app.services import event_service, quran_service, report_service, resolve_actor
 from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
@@ -48,8 +48,19 @@ def _mask_mobile(mobile: str) -> str:
 
 
 def _build_header_highlights(db: Database, settings: Dict[str, Any]) -> List[Dict[str, str]]:
-    """Aggregate important posts, events, campaigns, and custom items marked for the main header."""
+    """Aggregate admin-pinned special events, posts, campaigns, and custom items for the top header bar."""
     highlights: List[Dict[str, str]] = []
+    for evt in db.events.find({"status": "published", "show_in_header": True}).sort("created_at", -1).limit(6):
+        highlights.append(
+            {
+                "id": evt["id"],
+                "title": evt["title"],
+                "url": f"/events/{evt['slug']}",
+                "badge": "رویداد ویژه",
+                "kind": "event",
+                "start_at": str(evt.get("start_at", "")),
+            }
+        )
     for item in settings.get("header_highlights", []):
         if item.get("enabled", True):
             highlights.append(
@@ -58,33 +69,27 @@ def _build_header_highlights(db: Database, settings: Dict[str, Any]) -> List[Dic
                     "title": item["title"],
                     "url": item["url"],
                     "badge": item.get("badge") or "ویژه",
+                    "kind": "custom",
                 }
             )
-    for evt in db.events.find({"status": "published", "show_in_header": True}).limit(4):
-        highlights.append(
-            {
-                "id": evt["id"],
-                "title": evt["title"],
-                "url": f"/events/{evt['slug']}",
-                "badge": "رویداد مهم",
-            }
-        )
-    for post in db.posts.find({"is_published": True, "show_in_header": True}).limit(4):
+    for post in db.posts.find({"is_published": True, "show_in_header": True}).sort("created_at", -1).limit(4):
         highlights.append(
             {
                 "id": post["id"],
                 "title": post["title"],
                 "url": f"/news/{post['slug']}",
                 "badge": "خبر ویژه",
+                "kind": "post",
             }
         )
-    for camp in db.campaigns.find({"is_active": True, "show_in_header": True}).limit(3):
+    for camp in db.campaigns.find({"is_active": True, "show_in_header": True}).sort("created_at", -1).limit(3):
         highlights.append(
             {
                 "id": camp["id"],
                 "title": camp["title"],
                 "url": f"/donations?campaign={camp['slug']}",
                 "badge": "پویش فوری",
+                "kind": "campaign",
             }
         )
     return highlights
@@ -577,59 +582,17 @@ def track_by_code(tracking_code: str, db: Database = Depends(get_db)):
 @router.get("/transparency")
 def get_public_transparency(
     purpose: Optional[str] = None,
-    q: Optional[str] = None,
-    limit: int = Query(default=120, ge=1, le=300),
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     db: Database = Depends(get_db),
 ):
-    """Public financial transparency ledger showing paid donations and event payments with privacy masking."""
-    all_paid = list(db.payments.find({"status": "paid"}).sort("created_at", -1))
-    total_paid_toman = sum(int(p.get("amount_toman", 0) or 0) for p in all_paid)
-    donations_total_toman = sum(
-        int(p.get("amount_toman", 0) or 0) for p in all_paid if p.get("purpose") == "donation"
+    """Public aggregated financial transparency summary and charts (no individual payer details)."""
+    return report_service.build_public_transparency_report(
+        db,
+        purpose=purpose,
+        from_date=from_date,
+        to_date=to_date,
     )
-    events_total_toman = sum(
-        int(p.get("amount_toman", 0) or 0) for p in all_paid if p.get("purpose") == "event"
-    )
-
-    filtered = all_paid
-    if purpose in ("donation", "event"):
-        filtered = [p for p in filtered if p.get("purpose") == purpose]
-    if q:
-        needle = q.strip().lower()
-        filtered = [
-            p
-            for p in filtered
-            if needle in str(p.get("target_title", "")).lower()
-            or needle in str(p.get("tracking_code", "")).lower()
-            or (not p.get("is_anonymous_public") and needle in str(p.get("full_name", "")).lower())
-        ]
-
-    items: List[Dict[str, Any]] = []
-    for p in filtered[:limit]:
-        items.append(
-            {
-                "id": p.get("id", ""),
-                "tracking_code": p.get("tracking_code", ""),
-                "purpose": p.get("purpose", "donation"),
-                "target_title": p.get("target_title", ""),
-                "amount_toman": int(p.get("amount_toman", 0) or 0),
-                "display_name": "خیر گرامی (ناشناس)" if p.get("is_anonymous_public") else (p.get("full_name") or "کاربر مهمان"),
-                "masked_mobile": "محرمانه" if p.get("is_anonymous_public") else _mask_mobile(p.get("mobile", "")),
-                "method": p.get("payment_method") or p.get("method") or "gateway",
-                "is_anonymous_public": bool(p.get("is_anonymous_public", False)),
-                "created_at": p.get("created_at", ""),
-            }
-        )
-
-    return {
-        "summary": {
-            "total_paid_toman": total_paid_toman,
-            "donations_total_toman": donations_total_toman,
-            "events_total_toman": events_total_toman,
-            "total_transactions_count": len(all_paid),
-        },
-        "items": items,
-    }
 
 
 @router.get("/devotional")

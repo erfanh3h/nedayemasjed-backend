@@ -748,8 +748,9 @@ def test_admin_cash_payment_recording(client):
     assert after_camp["collected_amount_toman"] == before + 500000
 
     tr = client.get("/api/public/transparency").json()
-    cash_rows = [r for r in tr["items"] if r["id"] == pay["id"]]
-    assert cash_rows and cash_rows[0]["method"] == "cash"
+    assert "items" not in tr
+    cash_method = [m for m in tr["by_method"] if m["method"] == "cash"][0]
+    assert cash_method["amount_toman"] >= 500000 and cash_method["count"] >= 1
 
 
 

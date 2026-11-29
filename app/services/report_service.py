@@ -277,3 +277,226 @@ def export_program_enrollments_xlsx(db: Database, kind: str = "") -> bytes:
             ]
         )
     return build_xlsx_bytes("اعلام_آمادگی_برنامه‌ها", headers, rows)
+
+
+def _is_iso_date(val: str | None) -> bool:
+    if not val:
+        return False
+    import re as _re
+    return bool(_re.match(r"^\d{4}-\d{2}-\d{2}$", val.strip()))
+
+
+def build_public_transparency_report(
+    db: Database,
+    purpose: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> Dict[str, Any]:
+    """
+    Build strictly aggregated financial transparency metrics and chart series.
+    Individual payer names, phone numbers, and tracking codes are intentionally omitted.
+    """
+    from app.core.security import utc_now
+
+    all_paid = list(db.payments.find({"status": "paid"}))
+
+    # Optional safe ISO date range filtering (YYYY-MM-DD prefix comparison)
+    clean_from = from_date.strip() if _is_iso_date(from_date) else None
+    clean_to = to_date.strip() if _is_iso_date(to_date) else None
+    clean_purpose = purpose if purpose in ("donation", "event") else None
+
+    date_filtered: List[Dict[str, Any]] = []
+    for p in all_paid:
+        day = str(p.get("created_at", ""))[:10]
+        if clean_from and day and day < clean_from:
+            continue
+        if clean_to and day and day > clean_to:
+            continue
+        date_filtered.append(p)
+
+    # Purpose totals within the chosen date range (before purpose narrow filter so split cards stay informative)
+    donations_rows = [p for p in date_filtered if p.get("purpose") == "donation"]
+    events_rows = [p for p in date_filtered if p.get("purpose") == "event"]
+
+    donations_total_toman = sum(int(p.get("amount_toman", 0) or 0) for p in donations_rows)
+    events_total_toman = sum(int(p.get("amount_toman", 0) or 0) for p in events_rows)
+
+    scoped = (
+        donations_rows
+        if clean_purpose == "donation"
+        else events_rows
+        if clean_purpose == "event"
+        else date_filtered
+    )
+
+    total_paid_toman = sum(int(p.get("amount_toman", 0) or 0) for p in scoped)
+    total_count = len(scoped)
+    average_amount_toman = int(round(total_paid_toman / total_count)) if total_count > 0 else 0
+
+    # Monthly trend (up to last 12 months sorted chronologically by YYYY-MM)
+    monthly_map: Dict[str, Dict[str, int]] = defaultdict(
+        lambda: {"donations_toman": 0, "events_toman": 0, "total_toman": 0, "count": 0}
+    )
+    for p in scoped:
+        month_key = str(p.get("created_at", ""))[:7]
+        if len(month_key) == 7 and month_key[4] == "-":
+            amt = int(p.get("amount_toman", 0) or 0)
+            if p.get("purpose") == "event":
+                monthly_map[month_key]["events_toman"] += amt
+            else:
+                monthly_map[month_key]["donations_toman"] += amt
+            monthly_map[month_key]["total_toman"] += amt
+            monthly_map[month_key]["count"] += 1
+
+    monthly_trend = [
+        {
+            "month": m,
+            "donations_toman": vals["donations_toman"],
+            "events_toman": vals["events_toman"],
+            "total_toman": vals["total_toman"],
+            "count": vals["count"],
+        }
+        for m, vals in sorted(monthly_map.items())[-12:]
+    ]
+
+    # Payment method aggregation
+    method_meta = {
+        "gateway": "درگاه پرداخت آنلاین",
+        "card_transfer": "کارت به کارت تاییدشده",
+        "cash": "نذورات نقدی و حضوری",
+    }
+    method_totals: Dict[str, Dict[str, int]] = {
+        k: {"amount_toman": 0, "count": 0} for k in method_meta
+    }
+    for p in scoped:
+        raw_m = str(p.get("payment_method") or p.get("method") or "gateway")
+        key = raw_m if raw_m in method_totals else "gateway"
+        method_totals[key]["amount_toman"] += int(p.get("amount_toman", 0) or 0)
+        method_totals[key]["count"] += 1
+
+    by_method = []
+    for k, label in method_meta.items():
+        amt = method_totals[k]["amount_toman"]
+        cnt = method_totals[k]["count"]
+        share = round((amt / total_paid_toman) * 100, 1) if total_paid_toman > 0 else 0.0
+        by_method.append(
+            {
+                "method": k,
+                "label": label,
+                "amount_toman": amt,
+                "count": cnt,
+                "share_percent": share,
+            }
+        )
+
+    # Purpose split (within selected date range)
+    combined_all = donations_total_toman + events_total_toman
+    by_purpose = [
+        {
+            "purpose": "donation",
+            "label": "نذورات و پویش‌های خیریه",
+            "amount_toman": donations_total_toman,
+            "count": len(donations_rows),
+            "share_percent": round((donations_total_toman / combined_all) * 100, 1) if combined_all > 0 else 0.0,
+        },
+        {
+            "purpose": "event",
+            "label": "رویدادها و برنامه‌های فرهنگی",
+            "amount_toman": events_total_toman,
+            "count": len(events_rows),
+            "share_percent": round((events_total_toman / combined_all) * 100, 1) if combined_all > 0 else 0.0,
+        },
+    ]
+
+    # Anonymous contribution size brackets
+    brackets = [
+        {"key": "under_200k", "label": "کمتر از ۲۰۰ هزار تومان", "count": 0, "total_toman": 0},
+        {"key": "200k_to_500k", "label": "۲۰۰ تا ۵۰۰ هزار تومان", "count": 0, "total_toman": 0},
+        {"key": "500k_to_2m", "label": "۵۰۰ هزار تا ۲ میلیون تومان", "count": 0, "total_toman": 0},
+        {"key": "over_2m", "label": "بیش از ۲ میلیون تومان", "count": 0, "total_toman": 0},
+    ]
+    for p in scoped:
+        amt = int(p.get("amount_toman", 0) or 0)
+        if amt < 200_000:
+            idx = 0
+        elif amt < 500_000:
+            idx = 1
+        elif amt < 2_000_000:
+            idx = 2
+        else:
+            idx = 3
+        brackets[idx]["count"] += 1
+        brackets[idx]["total_toman"] += amt
+
+    amount_distribution = [
+        {
+            **b,
+            "share_percent": round((b["count"] / total_count) * 100, 1) if total_count > 0 else 0.0,
+        }
+        for b in brackets
+    ]
+
+    # Aggregated campaign progress (no individual donor names)
+    contrib_count_by_target: Dict[str, int] = defaultdict(int)
+    for p in donations_rows:
+        tid = str(p.get("target_id", ""))
+        if tid:
+            contrib_count_by_target[tid] += 1
+
+    campaigns_raw = list(db.campaigns.find({}).sort([("is_active", -1), ("collected_amount_toman", -1)]))
+    campaigns: List[Dict[str, Any]] = []
+    total_goal = 0
+    total_collected = 0
+    active_campaigns_count = 0
+    for c in campaigns_raw:
+        goal = int(c.get("goal_amount_toman", 0) or 0)
+        collected = int(c.get("collected_amount_toman", 0) or 0)
+        is_act = bool(c.get("is_active", True))
+        if is_act:
+            active_campaigns_count += 1
+        total_goal += goal
+        total_collected += collected
+        pct = round((collected / goal) * 100, 1) if goal > 0 else 0.0
+        campaigns.append(
+            {
+                "id": c.get("id", ""),
+                "slug": c.get("slug", ""),
+                "title": c.get("title", ""),
+                "category": c.get("category", "امور عمومی"),
+                "goal_amount_toman": goal,
+                "collected_amount_toman": collected,
+                "progress_percent": min(pct, 100.0),
+                "contributions_count": contrib_count_by_target.get(c.get("id", ""), 0),
+                "is_active": is_act,
+            }
+        )
+
+    overall_goal_percent = min(round((total_collected / total_goal) * 100, 1), 100.0) if total_goal > 0 else 0.0
+
+    return {
+        "summary": {
+            "total_paid_toman": total_paid_toman,
+            "donations_total_toman": donations_total_toman,
+            "events_total_toman": events_total_toman,
+            "total_transactions_count": total_count,
+            "donations_count": len(donations_rows),
+            "events_count": len(events_rows),
+            "average_amount_toman": average_amount_toman,
+            "active_campaigns_count": active_campaigns_count,
+            "total_campaigns_goal_toman": total_goal,
+            "total_campaigns_collected_toman": total_collected,
+            "overall_goal_percent": overall_goal_percent,
+        },
+        "monthly_trend": monthly_trend,
+        "by_method": by_method,
+        "by_purpose": by_purpose,
+        "amount_distribution": amount_distribution,
+        "campaigns": campaigns,
+        "privacy_policy": "جهت حفظ حریم خصوصی نیکوکاران و اعضای مسجد، جزئیات فردی پرداخت‌کنندگان منتشر نمی‌شود و تنها گزارش‌های کلان و نمودارهای تجمیعی نمایش داده می‌شود.",
+        "filters": {
+            "purpose": clean_purpose,
+            "from_date": clean_from,
+            "to_date": clean_to,
+        },
+        "updated_at": utc_now().isoformat(),
+    }

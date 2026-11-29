@@ -74,6 +74,18 @@ class CashPaymentCreateRequest(BaseModel):
     receipt_number: str = Field(default="", max_length=60)
     description: str = Field(default="", max_length=300)
     is_anonymous_public: bool = False
+    payment_date: Optional[str] = Field(default=None, max_length=32)
+
+    @field_validator("payment_date")
+    @classmethod
+    def validate_payment_date(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        val = v.strip()[:10]
+        import re as _re
+        if not _re.match(r"^\d{4}-\d{2}-\d{2}$", val):
+            raise ValueError("فرمت تاریخ پرداخت باید YYYY-MM-DD باشد.")
+        return val
 
     @field_validator("donor_mobile")
     @classmethod

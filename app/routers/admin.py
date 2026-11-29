@@ -408,22 +408,51 @@ def list_admin_payments(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     actor_type: Optional[str] = None,
     q: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
     admin: Dict[str, Any] = Depends(require_permission("payments.view")),
     db: Database = Depends(get_db),
 ):
+    import re as _re
+
     query: Dict[str, Any] = {}
     if status_filter:
         query["status"] = status_filter
     if actor_type:
         query["actor_type"] = actor_type
-    if q:
+    if q and q.strip():
+        escaped = _re.escape(q.strip())
         query["$or"] = [
-            {"tracking_code": {"$regex": q, "$options": "i"}},
-            {"full_name": {"$regex": q, "$options": "i"}},
-            {"mobile": {"$regex": q, "$options": "i"}},
+            {"tracking_code": {"$regex": escaped, "$options": "i"}},
+            {"full_name": {"$regex": escaped, "$options": "i"}},
+            {"mobile": {"$regex": escaped, "$options": "i"}},
         ]
+    date_cond: Dict[str, str] = {}
+    if from_date and _re.match(r"^\d{4}-\d{2}-\d{2}$", from_date.strip()):
+        date_cond["$gte"] = f"{from_date.strip()}T00:00:00"
+    if to_date and _re.match(r"^\d{4}-\d{2}-\d{2}$", to_date.strip()):
+        date_cond["$lte"] = f"{to_date.strip()}T23:59:59.999999+99:99"
+    if date_cond:
+        query["created_at"] = date_cond
     items = _clean_docs(list(db.payments.find(query).sort("created_at", -1).limit(300)))
     return {"items": items}
+
+
+@router.get("/reports/transparency")
+def get_admin_transparency_preview(
+    purpose: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(require_permission("reports.view")),
+    db: Database = Depends(get_db),
+):
+    """Preview the aggregated public financial transparency report from the admin panel."""
+    return report_service.build_public_transparency_report(
+        db,
+        purpose=purpose,
+        from_date=from_date,
+        to_date=to_date,
+    )
 
 
 @router.patch("/payments/{payment_id}/review")
