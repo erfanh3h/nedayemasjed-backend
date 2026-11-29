@@ -1,5 +1,7 @@
 """Public website API routes: settings, highlights, posts, events, campaigns, attachments, media, zikr, and Q&A."""
 
+from datetime import timedelta
+import hashlib
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pymongo.database import Database
@@ -22,6 +24,27 @@ def _clean_list(docs):
     for d in docs:
         d.pop("_id", None)
     return docs
+
+
+def _select_daily_hadith(db: Database) -> Optional[Dict[str, Any]]:
+    """Return pinned daily hadith or deterministically pick a random active one for today (Tehran date)."""
+    pinned = db.hadiths.find_one({"is_active": True, "is_pinned_today": True})
+    if pinned:
+        pinned.pop("_id", None)
+        return pinned
+    hadiths = _clean_list(list(db.hadiths.find({"is_active": True}).sort([("created_at", 1), ("id", 1)])))
+    if not hadiths:
+        return None
+    tehran_day = (utc_now() + timedelta(hours=3, minutes=30)).strftime("%Y-%m-%d")
+    digest = int(hashlib.sha256(tehran_day.encode("utf-8")).hexdigest(), 16)
+    return hadiths[digest % len(hadiths)]
+
+
+def _mask_mobile(mobile: str) -> str:
+    m = (mobile or "").strip()
+    if len(m) >= 8:
+        return f"{m[:4]}***{m[-3:]}"
+    return "شماره ثبت‌شده"
 
 
 def _build_header_highlights(db: Database, settings: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -123,8 +146,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(8)
         )
     )
-    hadiths = _clean_list(list(db.hadiths.find({"is_active": True}).sort("created_at", -1).limit(5)))
-    daily_hadith = hadiths[0] if hadiths else None
+    daily_hadith = _select_daily_hadith(db)
     zikr_doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
     return {
         "settings": settings,
@@ -550,3 +572,81 @@ def track_by_code(tracking_code: str, db: Database = Depends(get_db)):
             "created_at": reg.get("created_at"),
         }
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کد پیگیری یافت نشد.")
+
+
+@router.get("/transparency")
+def get_public_transparency(
+    purpose: Optional[str] = None,
+    q: Optional[str] = None,
+    limit: int = Query(default=120, ge=1, le=300),
+    db: Database = Depends(get_db),
+):
+    """Public financial transparency ledger showing paid donations and event payments with privacy masking."""
+    all_paid = list(db.payments.find({"status": "paid"}).sort("created_at", -1))
+    total_paid_toman = sum(int(p.get("amount_toman", 0) or 0) for p in all_paid)
+    donations_total_toman = sum(
+        int(p.get("amount_toman", 0) or 0) for p in all_paid if p.get("purpose") == "donation"
+    )
+    events_total_toman = sum(
+        int(p.get("amount_toman", 0) or 0) for p in all_paid if p.get("purpose") == "event"
+    )
+
+    filtered = all_paid
+    if purpose in ("donation", "event"):
+        filtered = [p for p in filtered if p.get("purpose") == purpose]
+    if q:
+        needle = q.strip().lower()
+        filtered = [
+            p
+            for p in filtered
+            if needle in str(p.get("target_title", "")).lower()
+            or needle in str(p.get("tracking_code", "")).lower()
+            or (not p.get("is_anonymous_public") and needle in str(p.get("full_name", "")).lower())
+        ]
+
+    items: List[Dict[str, Any]] = []
+    for p in filtered[:limit]:
+        items.append(
+            {
+                "id": p.get("id", ""),
+                "tracking_code": p.get("tracking_code", ""),
+                "purpose": p.get("purpose", "donation"),
+                "target_title": p.get("target_title", ""),
+                "amount_toman": int(p.get("amount_toman", 0) or 0),
+                "display_name": "خیر گرامی (ناشناس)" if p.get("is_anonymous_public") else (p.get("full_name") or "کاربر مهمان"),
+                "masked_mobile": "محرمانه" if p.get("is_anonymous_public") else _mask_mobile(p.get("mobile", "")),
+                "method": p.get("method", "gateway"),
+                "is_anonymous_public": bool(p.get("is_anonymous_public", False)),
+                "created_at": p.get("created_at", ""),
+            }
+        )
+
+    return {
+        "summary": {
+            "total_paid_toman": total_paid_toman,
+            "donations_total_toman": donations_total_toman,
+            "events_total_toman": events_total_toman,
+            "total_transactions_count": len(all_paid),
+        },
+        "items": items,
+    }
+
+
+@router.get("/devotional")
+def list_public_devotional_texts(
+    collection: Optional[str] = None,
+    q: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
+    """Return devotional texts (Nahj al-Balagha, Sahifa Sajjadiya, Mafatih al-Jinan) managed in admin."""
+    query: Dict[str, Any] = {"is_active": True}
+    if collection in ("nahj", "sahifa", "mafatih"):
+        query["collection"] = collection
+    if q:
+        query["$or"] = [
+            {"title": {"$regex": q.strip(), "$options": "i"}},
+            {"category": {"$regex": q.strip(), "$options": "i"}},
+            {"text_fa": {"$regex": q.strip(), "$options": "i"}},
+        ]
+    items = _clean_list(list(db.devotional_texts.find(query).sort([("order", 1), ("created_at", -1)])))
+    return {"items": items}

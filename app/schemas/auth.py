@@ -1,6 +1,6 @@
 """Authentication and user profile schemas."""
 
-from typing import List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
@@ -59,6 +59,8 @@ class UserProfileUpdate(BaseModel):
     is_basij_member: Optional[bool] = None
     youth_track: Optional[str] = Field(default=None, max_length=100)
     basij_unit: Optional[str] = Field(default=None, max_length=100)
+    youth_form_answers: Optional[Dict[str, Any]] = None
+    basij_form_answers: Optional[Dict[str, Any]] = None
 
 
 class UserAffiliationUpdate(BaseModel):
@@ -66,6 +68,8 @@ class UserAffiliationUpdate(BaseModel):
     is_basij_member: Optional[bool] = None
     youth_track: Optional[str] = Field(default=None, max_length=100)
     basij_unit: Optional[str] = Field(default=None, max_length=100)
+    youth_form_answers: Optional[Dict[str, Any]] = None
+    basij_form_answers: Optional[Dict[str, Any]] = None
 
 
 class AdminLoginRequest(BaseModel):
@@ -73,7 +77,15 @@ class AdminLoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
-AdminRoleType = Literal["superadmin", "site_manager", "editor", "accountant", "moderator"]
+AdminRoleType = Literal[
+    "superadmin",
+    "site_manager",
+    "editor",
+    "accountant",
+    "moderator",
+    "basij_manager",
+    "youth_manager",
+]
 
 
 class AdminCreateRequest(BaseModel):

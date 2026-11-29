@@ -68,15 +68,17 @@ def _measure_text_edge_density(img: Image.Image) -> float:
 
 def analyze_receipt_image(db: Database, raw_bytes: bytes) -> Dict[str, Any]:
     """
-    Validate receipt image integrity, detect duplicates, and compute a lightweight authenticity risk score.
-    Returns analysis dictionary with `is_valid_image`, `duplicate_type`, `risk_score` (0..100),
-    `auto_approved`, and Persian `warnings`.
+    Gentle Persian-bank-friendly receipt verification.
+    Iranian banking apps and card-to-card receipts share common visual templates and users
+    frequently crop screenshots, so perceptual dHash & aspect checks must NOT penalize users.
+    We only block corrupted/non-image files or exact SHA-256 duplicates, and only flag
+    truly blank/tiny stubs (< 120px or < 1KB or uniform solid fill) for review.
     """
     warnings: List[str] = []
     risk_score = 0
 
-    if len(raw_bytes) < 2048:
-        warnings.append("حجم فایل تصویر بیش از حد کوچک است و کیفیت فیش ندارد.")
+    if len(raw_bytes) < 1024:
+        warnings.append("حجم فایل تصویر بسیار کوچک است و لطفاً برای بررسی مجدد عکس واضح‌تری ارسال کنید.")
         risk_score += 45
 
     try:
@@ -85,15 +87,6 @@ def analyze_receipt_image(db: Database, raw_bytes: bytes) -> Dict[str, Any]:
         with Image.open(io.BytesIO(raw_bytes)) as img:
             width, height = img.size
             img_format = (img.format or "").upper()
-            info_text = " ".join(str(v) for v in img.info.values()).lower()
-            exif_software = ""
-            try:
-                exif = img.getexif()
-                if exif:
-                    exif_software = str(exif.get(305, "")).lower()
-            except Exception:
-                exif_software = ""
-
             dhash = _compute_dhash(img)
             gray_stat = ImageStat.Stat(img.convert("L"))
             stddev = float(gray_stat.stddev[0]) if gray_stat.stddev else 0.0
@@ -114,14 +107,14 @@ def analyze_receipt_image(db: Database, raw_bytes: bytes) -> Dict[str, Any]:
 
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
-    # 1. Exact duplicate receipt check
+    # 1. Exact duplicate receipt check (replay of identical file bytes)
     if db.payments.find_one({"receipt_sha256": sha256, "status": {"$in": ["paid", "pending_review"]}}):
         return {
             "is_valid_image": True,
             "duplicate_type": "exact",
             "risk_score": 100,
             "auto_approved": False,
-            "warnings": ["این تصویر فیش قبلاً در سامانه ثبت شده است."],
+            "warnings": ["این تصویر فیش دقیقاً عیناً قبلاً در سامانه ثبت شده است."],
             "sha256": sha256,
             "dhash": dhash,
             "width": width,
@@ -129,49 +122,24 @@ def analyze_receipt_image(db: Database, raw_bytes: bytes) -> Dict[str, Any]:
             "edge_density": edge_density,
         }
 
-    # 2. Near-duplicate perceptual hash check
+    # 2. Gentle integrity sanity check (only flag tiny or near-blank/solid files)
+    if width < 120 or height < 120:
+        warnings.append("ابعاد تصویر فیش بسیار کوچک است و نیاز به بررسی مدیر دارد.")
+        risk_score += 45
+
+    if stddev < 5.0:
+        warnings.append("تصویر تقریباً یکدست و بدون جزئیات فیش بانکی است.")
+        risk_score += 45
+
+    # Informational note only (does NOT block auto-approval for shared bank UI themes)
     recent_hashes = db.payments.find(
         {"receipt_dhash": {"$exists": True, "$ne": ""}, "status": {"$in": ["paid", "pending_review"]}},
         {"receipt_dhash": 1},
-    ).limit(300)
+    ).limit(100)
     for row in recent_hashes:
-        if _hamming_distance_hex(dhash, row.get("receipt_dhash", "")) <= 4:
-            return {
-                "is_valid_image": True,
-                "duplicate_type": "near",
-                "risk_score": 95,
-                "auto_approved": False,
-                "warnings": ["تصویر بسیار مشابه این فیش قبلاً ثبت شده است."],
-                "sha256": sha256,
-                "dhash": dhash,
-                "width": width,
-                "height": height,
-                "edge_density": edge_density,
-            }
-
-    # 3. Dimension & aspect ratio checks
-    if width < 220 or height < 220:
-        warnings.append("ابعاد تصویر فیش بسیار کوچک است (حداقل ۲۲۰×۲۲۰ پیکسل).")
-        risk_score += 45
-
-    aspect = max(width, height) / max(min(width, height), 1)
-    if aspect > 4.5:
-        warnings.append("نسبت طول به عرض تصویر غیرعادی است.")
-        risk_score += 25
-
-    # 4. Editing software metadata check
-    combined_meta = f"{exif_software} {info_text}"
-    if any(tok in combined_meta for tok in SUSPICIOUS_SOFTWARE_TOKENS):
-        warnings.append("در متادیتای تصویر نشانه نرم‌افزار ویرایش عکس دیده شد.")
-        risk_score += 45
-
-    # 5. Contrast & text-edge density checks (rejects solid/blank or blurry non-receipt images)
-    if stddev < 14.0:
-        warnings.append("تصویر کنتراست بسیار پایینی دارد و شبیه فیش بانکی نیست.")
-        risk_score += 45
-    if edge_density < 0.02:
-        warnings.append("تراکم خطوط و متن در تصویر کافی نیست و نیازمند بررسی دستی است.")
-        risk_score += 40
+        if _hamming_distance_hex(dhash, row.get("receipt_dhash", "")) <= 2:
+            warnings.append("قالب ظاهری تصویر مشابه فیش‌های قبلی است (به صورت خودکار تایید شد).")
+            break
 
     risk_score = min(risk_score, 100)
     return {

@@ -3,6 +3,8 @@
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
+from app.schemas.events import CustomFieldSchema
+
 
 class NavLinkItem(BaseModel):
     id: str
@@ -62,9 +64,9 @@ class ThemeSettings(BaseModel):
     hero_cta_link: str = "/events"
     secondary_cta_text: str = "حمایت و نذورات"
     secondary_cta_link: str = "/donations"
-    announcement_enabled: bool = True
-    announcement_text: str = "کانال رسمی ندای مسجد در پیام‌رسان ایتا: @nedayemasjed"
-    announcement_link: str = "https://eitaa.com/nedayemasjed"
+    announcement_enabled: bool = False
+    announcement_text: str = ""
+    announcement_link: str = ""
 
 
 class ContactSettings(BaseModel):
@@ -138,6 +140,8 @@ class SiteSettingsPayload(BaseModel):
     home_sections: List[HomeSectionItem] = Field(default_factory=list)
     campaign_categories: List[CampaignCategoryItem] = Field(default_factory=list)
     header_highlights: List[HeaderHighlightItem] = Field(default_factory=list)
+    youth_join_fields: List[CustomFieldSchema] = Field(default_factory=list)
+    basij_join_fields: List[CustomFieldSchema] = Field(default_factory=list)
     custom_css: str = ""
 
 
@@ -155,4 +159,6 @@ class SiteSettingsPatch(BaseModel):
     home_sections: Optional[List[HomeSectionItem]] = None
     campaign_categories: Optional[List[CampaignCategoryItem]] = None
     header_highlights: Optional[List[HeaderHighlightItem]] = None
+    youth_join_fields: Optional[List[CustomFieldSchema]] = None
+    basij_join_fields: Optional[List[CustomFieldSchema]] = None
     custom_css: Optional[str] = None

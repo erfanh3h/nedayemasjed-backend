@@ -25,7 +25,13 @@ from app.schemas.auth import (
     UserAffiliationUpdate,
 )
 from app.schemas.common import new_id, slugify_text
-from app.schemas.community import BasijProgramUpsert, HadithUpsert, MosqueFigureUpsert, YouthProgramUpsert
+from app.schemas.community import (
+    BasijProgramUpsert,
+    DevotionalTextUpsert,
+    HadithUpsert,
+    MosqueFigureUpsert,
+    YouthProgramUpsert,
+)
 from app.schemas.content import PostCreate, PostUpdate
 from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
 from app.schemas.media import MediaUpdateRequest
@@ -284,6 +290,20 @@ def export_event_registrations_csv(
         content=output.getvalue().encode("utf-8"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="event-{event_id}-registrations.csv"'},
+    )
+
+
+@router.get("/events/{event_id}/registrations.xlsx")
+def export_event_registrations_excel(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
+    db: Database = Depends(get_db),
+):
+    xlsx_bytes = report_service.export_event_registrations_xlsx(db, event_id)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="event-{event_id}-registrations.xlsx"'},
     )
 
 
@@ -697,7 +717,7 @@ def delete_admin_figure(
 
 @router.get("/youth")
 def list_admin_youth_programs(
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("youth.manage")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(list(db.youth_programs.find({}).sort("order", 1)))
@@ -707,7 +727,7 @@ def list_admin_youth_programs(
 @router.post("/youth", status_code=status.HTTP_201_CREATED)
 def create_admin_youth_program(
     req: YouthProgramUpsert,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("youth.manage")),
     db: Database = Depends(get_db),
 ):
     doc = req.model_dump()
@@ -723,7 +743,7 @@ def create_admin_youth_program(
 def update_admin_youth_program(
     program_id: str,
     req: YouthProgramUpsert,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("youth.manage")),
     db: Database = Depends(get_db),
 ):
     if not db.youth_programs.find_one({"id": program_id}):
@@ -739,7 +759,7 @@ def update_admin_youth_program(
 @router.delete("/youth/{program_id}")
 def delete_admin_youth_program(
     program_id: str,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("youth.manage")),
     db: Database = Depends(get_db),
 ):
     res = db.youth_programs.delete_one({"id": program_id})
@@ -754,7 +774,7 @@ def delete_admin_youth_program(
 
 @router.get("/basij")
 def list_admin_basij_programs(
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("basij.manage")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(list(db.basij_programs.find({}).sort("order", 1)))
@@ -764,7 +784,7 @@ def list_admin_basij_programs(
 @router.post("/basij", status_code=status.HTTP_201_CREATED)
 def create_admin_basij_program(
     req: BasijProgramUpsert,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("basij.manage")),
     db: Database = Depends(get_db),
 ):
     doc = req.model_dump()
@@ -780,7 +800,7 @@ def create_admin_basij_program(
 def update_admin_basij_program(
     program_id: str,
     req: BasijProgramUpsert,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("basij.manage")),
     db: Database = Depends(get_db),
 ):
     if not db.basij_programs.find_one({"id": program_id}):
@@ -796,7 +816,7 @@ def update_admin_basij_program(
 @router.delete("/basij/{program_id}")
 def delete_admin_basij_program(
     program_id: str,
-    admin: Dict[str, Any] = Depends(require_permission("events.manage")),
+    admin: Dict[str, Any] = Depends(require_permission("basij.manage")),
     db: Database = Depends(get_db),
 ):
     res = db.basij_programs.delete_one({"id": program_id})
@@ -806,17 +826,56 @@ def delete_admin_basij_program(
     return {"deleted": True}
 
 
+def _assert_program_enrollment_permission(admin: Dict[str, Any], kind: Optional[str]) -> Optional[str]:
+    """Allow youth_manager/basij_manager/site_manager/superadmin to view/export permitted program enrollments."""
+    perms = set(admin.get("permissions", []))
+    is_global = "*" in perms or ("youth.manage" in perms and "basij.manage" in perms)
+    if is_global:
+        return kind
+    if kind == "youth":
+        if "youth.manage" not in perms:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی به اعلام آمادگی نوجوانان ندارید.")
+        return "youth"
+    if kind == "basij":
+        if "basij.manage" not in perms:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی به اعلام آمادگی بسیج ندارید.")
+        return "basij"
+    if "youth.manage" in perms:
+        return "youth"
+    if "basij.manage" in perms:
+        return "basij"
+    if "registrations.manage" in perms:
+        return kind
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی کافی ندارید.")
+
+
 @router.get("/programs/enrollments")
 def list_program_enrollments(
     kind: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
+    admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
+    scoped_kind = _assert_program_enrollment_permission(admin, kind)
     query: Dict[str, Any] = {}
-    if kind:
-        query["kind"] = kind
+    if scoped_kind:
+        query["kind"] = scoped_kind
     items = _clean_docs(list(db.program_enrollments.find(query).sort("created_at", -1).limit(300)))
     return {"items": items}
+
+
+@router.get("/programs/enrollments.xlsx")
+def export_program_enrollments_excel(
+    kind: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    scoped_kind = _assert_program_enrollment_permission(admin, kind)
+    xlsx_bytes = report_service.export_program_enrollments_xlsx(db, scoped_kind or "")
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="program-enrollments.xlsx"'},
+    )
 
 
 # ----------------- Daily Hadiths (کلام نور / حدیث روز) -----------------
@@ -827,7 +886,7 @@ def list_admin_hadiths(
     admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
     db: Database = Depends(get_db),
 ):
-    items = _clean_docs(list(db.hadiths.find({}).sort("created_at", -1)))
+    items = _clean_docs(list(db.hadiths.find({}).sort([("is_pinned_today", -1), ("created_at", -1)])))
     return {"items": items}
 
 
@@ -840,10 +899,32 @@ def create_admin_hadith(
     doc = req.model_dump()
     doc["id"] = new_id("had")
     doc["created_at"] = utc_now().isoformat()
+    if doc.get("is_pinned_today"):
+        db.hadiths.update_many({}, {"$set": {"is_pinned_today": False}})
     db.hadiths.insert_one(doc)
     doc.pop("_id", None)
     record_audit_log(db, admin, "create_hadith", "hadith", doc["id"])
     return doc
+
+
+@router.post("/hadiths/{hadith_id}/pin-today")
+def pin_hadith_today(
+    hadith_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    target = db.hadiths.find_one({"id": hadith_id})
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="حدیث یافت نشد.")
+    will_pin = not bool(target.get("is_pinned_today", False))
+    db.hadiths.update_many({}, {"$set": {"is_pinned_today": False}})
+    if will_pin:
+        db.hadiths.update_one({"id": hadith_id}, {"$set": {"is_pinned_today": True, "is_active": True}})
+    updated = db.hadiths.find_one({"id": hadith_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "pin_hadith_today", "hadith", hadith_id, {"pinned": will_pin})
+    return updated
 
 
 @router.delete("/hadiths/{hadith_id}")
@@ -856,6 +937,67 @@ def delete_admin_hadith(
     if res.deleted_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="حدیث یافت نشد.")
     record_audit_log(db, admin, "delete_hadith", "hadith", hadith_id)
+    return {"deleted": True}
+
+
+# ----------------- Devotional Texts (نهج‌البلاغه، صحیفه سجادیه، مفاتیح) -----------------
+
+
+@router.get("/devotional")
+def list_admin_devotional_texts(
+    collection: Optional[str] = None,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    query: Dict[str, Any] = {}
+    if collection in ("nahj", "sahifa", "mafatih"):
+        query["collection"] = collection
+    items = _clean_docs(list(db.devotional_texts.find(query).sort([("collection", 1), ("order", 1), ("created_at", -1)])))
+    return {"items": items}
+
+
+@router.post("/devotional", status_code=status.HTTP_201_CREATED)
+def create_admin_devotional_text(
+    req: DevotionalTextUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("dev")
+    doc["created_at"] = utc_now().isoformat()
+    db.devotional_texts.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_devotional", "devotional", doc["id"])
+    return doc
+
+
+@router.put("/devotional/{item_id}")
+def update_admin_devotional_text(
+    item_id: str,
+    req: DevotionalTextUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    if not db.devotional_texts.find_one({"id": item_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="محتوای معنوی یافت نشد.")
+    db.devotional_texts.update_one({"id": item_id}, {"$set": req.model_dump()})
+    updated = db.devotional_texts.find_one({"id": item_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_devotional", "devotional", item_id)
+    return updated
+
+
+@router.delete("/devotional/{item_id}")
+def delete_admin_devotional_text(
+    item_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("posts.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.devotional_texts.delete_one({"id": item_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="محتوای معنوی یافت نشد.")
+    record_audit_log(db, admin, "delete_devotional", "devotional", item_id)
     return {"deleted": True}
 
 
@@ -889,6 +1031,19 @@ def download_payments_csv(
         content=csv_text.encode("utf-8"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="nedayemasjed-payments.csv"'},
+    )
+
+
+@router.get("/reports/payments.xlsx")
+def download_payments_xlsx(
+    admin: Dict[str, Any] = Depends(require_permission("reports.export")),
+    db: Database = Depends(get_db),
+):
+    xlsx_bytes = report_service.export_payments_xlsx(db)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="nedayemasjed-payments.xlsx"'},
     )
 
 

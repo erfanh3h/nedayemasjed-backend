@@ -1,9 +1,12 @@
-"""Analytics, financial summaries, and CSV report export service."""
+"""Analytics, financial summaries, CSV and Excel (.xlsx) report export service."""
 
 import csv
 import io
 from collections import defaultdict
 from typing import Any, Dict, List
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from pymongo.database import Database
 
 
@@ -126,3 +129,143 @@ def export_payments_csv(db: Database) -> str:
             ]
         )
     return output.getvalue()
+
+
+def build_xlsx_bytes(sheet_title: str, headers: List[str], rows: List[List[Any]]) -> bytes:
+    """Create a formatted RTL Excel (.xlsx) workbook in memory."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_title[:31]
+    ws.views.sheetView[0].rightToLeft = True
+
+    header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
+    header_font = Font(name="Tahoma", size=11, bold=True, color="FFFFFF")
+    cell_font = Font(name="Tahoma", size=10)
+    align_rtl = Alignment(horizontal="right", vertical="center")
+
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 24
+
+    for r_idx, row in enumerate(rows, start=2):
+        ws.append(row)
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=r_idx, column=col_idx)
+            c.font = cell_font
+            c.alignment = align_rtl
+
+    for col_idx in range(1, len(headers) + 1):
+        col_letter = get_column_letter(col_idx)
+        max_len = max(
+            [len(str(ws.cell(row=r, column=col_idx).value or "")) for r in range(1, len(rows) + 2)],
+            default=10,
+        )
+        ws.column_dimensions[col_letter].width = min(max(max_len + 5, 14), 48)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def export_payments_xlsx(db: Database) -> bytes:
+    """Export all payments as formatted Persian Excel workbook."""
+    status_fa = {
+        "paid": "پرداخت شده",
+        "pending": "در انتظار",
+        "pending_review": "نیازمند بررسی",
+        "failed": "ناموفق",
+        "rejected": "رد شده",
+    }
+    headers = [
+        "کد پیگیری",
+        "نام پرداخت‌کننده",
+        "موبایل",
+        "نوع کاربر",
+        "نوع هدف",
+        "موضوع",
+        "مبلغ (تومان)",
+        "روش پرداخت",
+        "وضعیت",
+        "کد ارجاع",
+        "ناشناس عمومی",
+        "تاریخ ثبت",
+    ]
+    rows: List[List[Any]] = []
+    for p in db.payments.find({}).sort("created_at", -1):
+        rows.append(
+            [
+                p.get("tracking_code", ""),
+                p.get("full_name", ""),
+                p.get("mobile", ""),
+                "عضو" if p.get("actor_type") == "user" else "مهمان",
+                "رویداد" if p.get("purpose") == "event" else "نذورات و پویش",
+                p.get("target_title", ""),
+                int(p.get("amount_toman", 0) or 0),
+                "کارت به کارت" if p.get("method") == "card_to_card" else p.get("gateway", ""),
+                status_fa.get(p.get("status", ""), p.get("status", "")),
+                p.get("ref_id") or "-",
+                "بله" if p.get("is_anonymous_public") else "خیر",
+                str(p.get("created_at", ""))[:19].replace("T", " "),
+            ]
+        )
+    return build_xlsx_bytes("تراکنش‌های مالی", headers, rows)
+
+
+def export_event_registrations_xlsx(db: Database, event_id: str) -> bytes:
+    """Export registrations for a specific event as Excel (.xlsx)."""
+    ev = db.events.find_one({"id": event_id})
+    title = ev.get("title", "ثبت‌نام‌ها") if ev else "ثبت‌نام‌ها"
+    headers = [
+        "کد پیگیری",
+        "نام و نام خانوادگی",
+        "موبایل",
+        "نوع ثبت‌نام",
+        "تعداد نفرات",
+        "وضعیت",
+        "وضعیت پرداخت",
+        "توضیحات",
+        "تاریخ ثبت",
+    ]
+    rows: List[List[Any]] = []
+    for r in db.event_registrations.find({"event_id": event_id}).sort("created_at", -1):
+        rows.append(
+            [
+                r.get("tracking_code", ""),
+                r.get("full_name", ""),
+                r.get("mobile", ""),
+                "عضو" if r.get("actor_type") == "user" else "مهمان",
+                int(r.get("seats", 1) or 1),
+                r.get("status", ""),
+                r.get("payment_status", ""),
+                str(r.get("custom_answers", {})),
+                str(r.get("created_at", ""))[:19].replace("T", " "),
+            ]
+        )
+    return build_xlsx_bytes(f"ثبت‌نام_{title[:20]}", headers, rows)
+
+
+def export_program_enrollments_xlsx(db: Database, kind: str = "") -> bytes:
+    """Export Youth/Basij program enrollments as Excel (.xlsx)."""
+    query: Dict[str, Any] = {}
+    if kind in ("youth", "basij"):
+        query["kind"] = kind
+    headers = ["بخش", "عنوان برنامه", "نام متقاضی", "موبایل", "پیام / توضیحات", "وضعیت", "تاریخ ثبت"]
+    rows: List[List[Any]] = []
+    for e in db.program_enrollments.find(query).sort("created_at", -1):
+        rows.append(
+            [
+                "نوجوانان" if e.get("kind") == "youth" else "بسیج",
+                e.get("program_title", ""),
+                e.get("full_name", ""),
+                e.get("mobile", ""),
+                e.get("note", ""),
+                e.get("status", ""),
+                str(e.get("created_at", ""))[:19].replace("T", " "),
+            ]
+        )
+    return build_xlsx_bytes("اعلام_آمادگی_برنامه‌ها", headers, rows)

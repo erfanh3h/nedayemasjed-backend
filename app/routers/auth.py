@@ -68,6 +68,10 @@ def update_me(
         updates["youth_track"] = req.youth_track.strip() or None
     if req.basij_unit is not None:
         updates["basij_unit"] = req.basij_unit.strip() or None
+    if req.youth_form_answers is not None:
+        updates["youth_form_answers"] = req.youth_form_answers
+    if req.basij_form_answers is not None:
+        updates["basij_form_answers"] = req.basij_form_answers
     db.users.update_one({"id": user["id"]}, {"$set": updates})
     fresh = db.users.find_one({"id": user["id"]})
     assert fresh is not None
@@ -109,6 +113,32 @@ def my_payments(
 ):
     items = list(
         db.payments.find(
+            {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+        ).sort("created_at", -1)
+    )
+    return {"items": _strip_mongo_ids(items)}
+
+
+@router.get("/me/submissions")
+def my_submissions(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    items = list(
+        db.submissions.find(
+            {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+        ).sort("created_at", -1)
+    )
+    return {"items": _strip_mongo_ids(items)}
+
+
+@router.get("/me/faqs")
+def my_faqs(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    items = list(
+        db.faqs.find(
             {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
         ).sort("created_at", -1)
     )

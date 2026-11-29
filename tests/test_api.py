@@ -193,7 +193,15 @@ def test_admin_rbac_access_levels_and_custom_permissions(client):
     roles_res = client.get("/api/admin/roles", headers=super_headers)
     assert roles_res.status_code == 200
     role_keys = {r["key"] for r in roles_res.json()["roles"]}
-    assert role_keys == {"superadmin", "site_manager", "editor", "accountant", "moderator"}
+    assert role_keys == {
+        "superadmin",
+        "site_manager",
+        "editor",
+        "accountant",
+        "moderator",
+        "basij_manager",
+        "youth_manager",
+    }
 
     # Create accountant admin
     acc_create = client.post(
@@ -501,6 +509,215 @@ def test_basij_hub_program_enrollment_and_optional_user_relations(client):
     )
     all_youth = client.get("/api/admin/users?affiliation=youth", headers=headers).json()["items"]
     assert any(u["id"] == user_id and u["basij_unit"] == "حوزه شهید بهشتی" for u in all_youth)
+
+
+def test_excel_exports_basij_youth_rbac_and_gentle_receipts(client):
+    import io
+    from PIL import Image, ImageDraw
+    from openpyxl import load_workbook
+
+    super_headers = _admin_headers(client)
+
+    # 1. Create dedicated basij_manager and youth_manager
+    client.post(
+        "/api/admin/admins",
+        headers=super_headers,
+        json={
+            "username": "basij_boss",
+            "full_name": "فرمانده پایگاه",
+            "password": "basijpassword1",
+            "role": "basij_manager",
+        },
+    )
+    client.post(
+        "/api/admin/admins",
+        headers=super_headers,
+        json={
+            "username": "youth_boss",
+            "full_name": "مسئول نوجوانان",
+            "password": "youthpassword1",
+            "role": "youth_manager",
+        },
+    )
+    b_tok = client.post(
+        "/api/admin/auth/login", json={"username": "basij_boss", "password": "basijpassword1"}
+    ).json()["access_token"]
+    y_tok = client.post(
+        "/api/admin/auth/login", json={"username": "youth_boss", "password": "youthpassword1"}
+    ).json()["access_token"]
+    b_headers = {"Authorization": f"Bearer {b_tok}"}
+    y_headers = {"Authorization": f"Bearer {y_tok}"}
+
+    assert client.get("/api/admin/basij", headers=b_headers).status_code == 200
+    assert client.get("/api/admin/youth", headers=b_headers).status_code == 403
+    assert client.get("/api/admin/youth", headers=y_headers).status_code == 200
+    assert client.get("/api/admin/basij", headers=y_headers).status_code == 403
+    assert client.get("/api/admin/programs/enrollments?kind=basij", headers=b_headers).status_code == 200
+    assert client.get("/api/admin/programs/enrollments?kind=youth", headers=b_headers).status_code == 403
+
+    # 2. Gentle Persian-bank receipt verification: similar layout screenshots from different users both auto-approve
+    camp_id = client.get("/api/public/campaigns").json()["items"][0]["id"]
+    receipts = []
+    for shift in (0, 2):
+        img = Image.new("RGB", (480, 640), (248, 250, 252))
+        draw = ImageDraw.Draw(img)
+        for y in range(40 + shift, 580, 28):
+            draw.rectangle([36, y, 444, y + 8], fill=(20, 30, 45))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        receipts.append(buf.getvalue())
+
+    r1 = client.post(
+        "/api/payments/card-transfer",
+        files={"receipt_file": ("bank_a.png", receipts[0], "image/png")},
+        data={
+            "purpose": "donation",
+            "target_id": camp_id,
+            "amount_toman": "150000",
+            "guest_name": "مهدی رضایی",
+            "guest_mobile": "09121112201",
+            "is_anonymous_public": "true",
+        },
+    )
+    r2 = client.post(
+        "/api/payments/card-transfer",
+        files={"receipt_file": ("bank_b.png", receipts[1], "image/png")},
+        data={
+            "purpose": "donation",
+            "target_id": camp_id,
+            "amount_toman": "200000",
+            "guest_name": "حسن محمدی",
+            "guest_mobile": "09121112202",
+        },
+    )
+    assert r1.status_code == 200 and r1.json()["auto_approved"] is True
+    assert r2.status_code == 200 and r2.json()["auto_approved"] is True
+
+    # 3. Excel (.xlsx) export returns valid openpyxl workbook
+    xlsx_res = client.get("/api/admin/reports/payments.xlsx", headers=super_headers)
+    assert xlsx_res.status_code == 200
+    assert "spreadsheetml" in xlsx_res.headers["content-type"]
+    wb = load_workbook(io.BytesIO(xlsx_res.content))
+    ws = wb.active
+    assert ws.max_row >= 3
+
+    prog_xlsx = client.get("/api/admin/programs/enrollments.xlsx?kind=basij", headers=b_headers)
+    assert prog_xlsx.status_code == 200
+    assert load_workbook(io.BytesIO(prog_xlsx.content)).active.max_row >= 1
+
+
+def test_daily_hadith_devotional_transparency_and_user_activity(client):
+    headers = _admin_headers(client)
+
+    # Default Eitaa top bar must be disabled
+    home = client.get("/api/public/home").json()
+    assert home["settings"]["theme"]["announcement_enabled"] is False
+    assert home["daily_hadith"] is not None
+    assert len(home["settings"]["youth_join_fields"]) >= 2
+    assert len(home["settings"]["basij_join_fields"]) >= 2
+
+    # Pin a specific hadith for today
+    had = client.post(
+        "/api/admin/hadiths",
+        headers=headers,
+        json={"text_ar": "", "text_fa": "حدیث ویژه امروز مسجد", "source": "آزمایش", "is_active": True},
+    ).json()
+    pin_res = client.post(f"/api/admin/hadiths/{had['id']}/pin-today", headers=headers)
+    assert pin_res.status_code == 200 and pin_res.json()["is_pinned_today"] is True
+    home2 = client.get("/api/public/home").json()
+    assert home2["daily_hadith"]["id"] == had["id"]
+
+    # Devotional texts CRUD & public filtering
+    dev = client.post(
+        "/api/admin/devotional",
+        headers=headers,
+        json={
+            "collection": "sahifa",
+            "category": "نیایش",
+            "title": "فراز آزمایشی صحیفه",
+            "text_ar": "اللهم صل علی محمد و آل محمد",
+            "text_fa": "ترجمه نیایش آزمایشی",
+            "source": "صحیفه سجادیه",
+            "order": 1,
+            "is_active": True,
+        },
+    )
+    assert dev.status_code == 201
+    pub_dev = client.get("/api/public/devotional?collection=sahifa").json()["items"]
+    assert any(d["id"] == dev.json()["id"] for d in pub_dev)
+
+    # Create one anonymous and one named paid donation, then check transparency ledger
+    camp_id = client.get("/api/public/campaigns").json()["items"][0]["id"]
+    p1 = client.post(
+        "/api/payments/initiate",
+        json={
+            "purpose": "donation",
+            "target_id": camp_id,
+            "amount_toman": 50000,
+            "guest_name": "ناشناس آزمایشی",
+            "guest_mobile": "09123334455",
+            "is_anonymous_public": True,
+        },
+    ).json()
+    client.post("/api/payments/verify", json={"authority": p1["authority"], "status": "OK"})
+
+    p2 = client.post(
+        "/api/payments/initiate",
+        json={
+            "purpose": "donation",
+            "target_id": camp_id,
+            "amount_toman": 80000,
+            "guest_name": "سارا حسینی",
+            "guest_mobile": "09126667788",
+            "is_anonymous_public": False,
+        },
+    ).json()
+    client.post("/api/payments/verify", json={"authority": p2["authority"], "status": "OK"})
+
+    # Public transparency endpoint masks anonymous donor & mobile
+    tr = client.get("/api/public/transparency").json()
+    assert tr["summary"]["total_transactions_count"] >= 2
+    anon_rows = [row for row in tr["items"] if row["is_anonymous_public"]]
+    assert anon_rows and anon_rows[0]["display_name"] == "خیر گرامی (ناشناس)"
+    assert anon_rows[0]["masked_mobile"] == "محرمانه"
+
+    # Logged-in user fills Youth/Basij join form answers & views full personal logs
+    client.post("/api/auth/otp/request", json={"mobile": "09127770011"})
+    tok = client.post(
+        "/api/auth/otp/verify",
+        json={"mobile": "09127770011", "code": "1234", "full_name": "علی رضوی"},
+    ).json()["access_token"]
+    u_headers = {"Authorization": f"Bearer {tok}"}
+
+    upd = client.put(
+        "/api/auth/me",
+        headers=u_headers,
+        json={
+            "is_youth_member": True,
+            "youth_form_answers": {"y_age": "۱۵ سال", "y_interest": "ورزش و فوتسال"},
+            "is_basij_member": True,
+            "basij_form_answers": {"b_department": "حلقه صالحین"},
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["user"]["youth_form_answers"]["y_age"] == "۱۵ سال"
+
+    sub = client.post(
+        "/api/public/submissions",
+        headers=u_headers,
+        json={"type": "suggestion", "subject": "پیشنهاد کتابخانه", "message": "لطفا کتابخانه فعال شود."},
+    )
+    assert sub.status_code == 200
+    faq = client.post(
+        "/api/public/faqs/ask",
+        headers=u_headers,
+        json={"question": "ساعت برگزاری جلسه قرآن چیست؟", "category": "احکام و معارف"},
+    )
+    assert faq.status_code == 200
+
+    assert len(client.get("/api/auth/me/submissions", headers=u_headers).json()["items"]) == 1
+    assert len(client.get("/api/auth/me/faqs", headers=u_headers).json()["items"]) == 1
+
 
 
 

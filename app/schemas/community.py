@@ -1,6 +1,6 @@
 """Schemas for mosque figures, youth hub, Basij programs, program enrollments, and daily hadiths."""
 
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
@@ -68,4 +68,16 @@ class HadithUpsert(BaseModel):
     text_ar: str = Field(default="", max_length=800)
     text_fa: str = Field(..., min_length=3, max_length=1000)
     source: str = Field(default="", max_length=200)
+    is_active: bool = True
+    is_pinned_today: bool = False
+
+
+class DevotionalTextUpsert(BaseModel):
+    collection: Literal["nahj", "sahifa", "mafatih"]
+    category: str = Field(default="عمومی", max_length=100)
+    title: str = Field(..., min_length=2, max_length=200)
+    text_ar: str = Field(default="", max_length=4000)
+    text_fa: str = Field(..., min_length=3, max_length=5000)
+    source: str = Field(default="", max_length=200)
+    order: int = 0
     is_active: bool = True
