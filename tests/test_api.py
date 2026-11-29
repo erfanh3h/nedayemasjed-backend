@@ -719,6 +719,40 @@ def test_daily_hadith_devotional_transparency_and_user_activity(client):
     assert len(client.get("/api/auth/me/faqs", headers=u_headers).json()["items"]) == 1
 
 
+def test_admin_cash_payment_recording(client):
+    headers = _admin_headers(client)
+    camp = client.get("/api/public/campaigns").json()["items"][0]
+    before = camp["collected_amount_toman"]
+
+    cash_res = client.post(
+        "/api/admin/payments/cash",
+        headers=headers,
+        json={
+            "purpose": "donation",
+            "target_id": camp["id"],
+            "amount_toman": 500000,
+            "donor_name": "حاج حسین رضایی",
+            "donor_mobile": "09120001122",
+            "receipt_number": "BOX-108",
+            "description": "پرداخت نقدی در مسجد",
+            "is_anonymous_public": False,
+        },
+    )
+    assert cash_res.status_code == 201, cash_res.text
+    pay = cash_res.json()
+    assert pay["payment_method"] == "cash"
+    assert pay["status"] == "paid"
+    assert pay["ref_id"] == "BOX-108"
+
+    after_camp = [c for c in client.get("/api/public/campaigns").json()["items"] if c["id"] == camp["id"]][0]
+    assert after_camp["collected_amount_toman"] == before + 500000
+
+    tr = client.get("/api/public/transparency").json()
+    cash_rows = [r for r in tr["items"] if r["id"] == pay["id"]]
+    assert cash_rows and cash_rows[0]["method"] == "cash"
+
+
+
 
 
 

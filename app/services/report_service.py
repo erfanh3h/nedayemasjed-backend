@@ -197,6 +197,14 @@ def export_payments_xlsx(db: Database) -> bytes:
     ]
     rows: List[List[Any]] = []
     for p in db.payments.find({}).sort("created_at", -1):
+        pm = p.get("payment_method") or p.get("method") or p.get("gateway", "")
+        method_label = (
+            "پرداخت نقدی در مسجد"
+            if pm == "cash"
+            else "کارت به کارت"
+            if pm in ("card_transfer", "card_to_card")
+            else "درگاه آنلاین"
+        )
         rows.append(
             [
                 p.get("tracking_code", ""),
@@ -206,7 +214,7 @@ def export_payments_xlsx(db: Database) -> bytes:
                 "رویداد" if p.get("purpose") == "event" else "نذورات و پویش",
                 p.get("target_title", ""),
                 int(p.get("amount_toman", 0) or 0),
-                "کارت به کارت" if p.get("method") == "card_to_card" else p.get("gateway", ""),
+                method_label,
                 status_fa.get(p.get("status", ""), p.get("status", "")),
                 p.get("ref_id") or "-",
                 "بله" if p.get("is_anonymous_public") else "خیر",

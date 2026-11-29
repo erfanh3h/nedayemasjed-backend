@@ -9,7 +9,12 @@ from pymongo.database import Database
 from app.core.config import get_settings
 from app.core.security import utc_now
 from app.schemas.common import new_id
-from app.schemas.payments import CardPaymentReviewRequest, PaymentInitiateRequest, PaymentVerifyRequest
+from app.schemas.payments import (
+    CardPaymentReviewRequest,
+    CashPaymentCreateRequest,
+    PaymentInitiateRequest,
+    PaymentVerifyRequest,
+)
 from app.services import resolve_actor
 from app.services.media_service import save_public_upload_bytes
 from app.services.receipt_analyzer import analyze_receipt_image
@@ -381,3 +386,55 @@ def admin_review_card_payment(
     updated = db.payments.find_one({"id": payment_id})
     assert updated is not None
     return _clean_doc(updated)
+
+
+def record_cash_payment(
+    db: Database,
+    req: CashPaymentCreateRequest,
+    admin: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Record a cash donation or in-person payment at the mosque and credit its target."""
+    target_id, target_title, amount_toman, _ = _resolve_payment_target(
+        db=db,
+        purpose=req.purpose,
+        target_id=req.target_id,
+        requested_amount=req.amount_toman,
+        allow_guest_global=True,
+    )
+    now = utc_now().isoformat()
+    tracking_code = f"NDY-CSH-{uuid.uuid4().hex[:8].upper()}"
+    ref_id = req.receipt_number.strip() or f"CASH-{uuid.uuid4().hex[:6].upper()}"
+    donor_name = req.donor_name.strip() or "خیر محترم (پرداخت حضوری)"
+
+    matched_user = db.users.find_one({"mobile": req.donor_mobile}) if req.donor_mobile else None
+    payment_doc = {
+        "id": new_id("pay"),
+        "tracking_code": tracking_code,
+        "authority": f"CASH-{uuid.uuid4().hex[:10].upper()}",
+        "ref_id": ref_id,
+        "gateway": "cash",
+        "payment_method": "cash",
+        "purpose": req.purpose,
+        "target_id": target_id,
+        "target_title": target_title,
+        "amount_toman": amount_toman,
+        "description": req.description.strip() or f"پرداخت نقدی حضوری — {target_title}",
+        "actor_type": "user" if matched_user else "guest",
+        "user_id": matched_user["id"] if matched_user else None,
+        "full_name": donor_name,
+        "mobile": req.donor_mobile or "حضوری",
+        "is_anonymous_public": req.is_anonymous_public,
+        "verification_mode": "admin_cash_recorded",
+        "recorded_by_admin": admin.get("username", ""),
+        "status": "paid",
+        "admin_note": req.description.strip(),
+        "created_at": now,
+        "verified_at": now,
+    }
+    db.payments.insert_one(payment_doc)
+
+    if req.purpose == "event":
+        db.event_registrations.update_one({"id": target_id}, {"$set": {"payment_id": payment_doc["id"]}})
+
+    _credit_payment_target(db, payment_doc)
+    return _clean_doc(payment_doc)

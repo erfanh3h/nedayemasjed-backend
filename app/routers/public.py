@@ -615,7 +615,7 @@ def get_public_transparency(
                 "amount_toman": int(p.get("amount_toman", 0) or 0),
                 "display_name": "خیر گرامی (ناشناس)" if p.get("is_anonymous_public") else (p.get("full_name") or "کاربر مهمان"),
                 "masked_mobile": "محرمانه" if p.get("is_anonymous_public") else _mask_mobile(p.get("mobile", "")),
-                "method": p.get("method", "gateway"),
+                "method": p.get("payment_method") or p.get("method") or "gateway",
                 "is_anonymous_public": bool(p.get("is_anonymous_public", False)),
                 "created_at": p.get("created_at", ""),
             }

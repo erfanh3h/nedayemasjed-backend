@@ -61,3 +61,23 @@ class PaymentVerifyRequest(BaseModel):
 class CardPaymentReviewRequest(BaseModel):
     decision: Literal["approve", "reject"]
     admin_note: str = Field(default="", max_length=500)
+
+
+class CashPaymentCreateRequest(BaseModel):
+    """In-person cash donation / payment recorded by an authorized mosque admin."""
+
+    purpose: Literal["donation", "event"] = "donation"
+    target_id: str = Field(..., min_length=1)
+    amount_toman: int = Field(..., ge=1000, le=500000000)
+    donor_name: str = Field(default="خیر محترم (پرداخت حضوری)", max_length=100)
+    donor_mobile: Optional[str] = Field(default=None, max_length=20)
+    receipt_number: str = Field(default="", max_length=60)
+    description: str = Field(default="", max_length=300)
+    is_anonymous_public: bool = False
+
+    @field_validator("donor_mobile")
+    @classmethod
+    def validate_donor_mobile(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or v.strip() == "":
+            return None
+        return normalize_mobile(v)

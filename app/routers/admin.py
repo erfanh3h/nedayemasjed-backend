@@ -35,7 +35,12 @@ from app.schemas.community import (
 from app.schemas.content import PostCreate, PostUpdate
 from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
 from app.schemas.media import MediaUpdateRequest
-from app.schemas.payments import CampaignCreate, CampaignUpdate, CardPaymentReviewRequest
+from app.schemas.payments import (
+    CampaignCreate,
+    CampaignUpdate,
+    CardPaymentReviewRequest,
+    CashPaymentCreateRequest,
+)
 from app.schemas.qa import FaqAdminUpsert
 from app.schemas.settings import SiteSettingsPatch
 from app.schemas.submissions import SubmissionUpdate
@@ -431,6 +436,24 @@ def review_card_payment(
     updated = payment_service.admin_review_card_payment(db, payment_id, req)
     record_audit_log(db, admin, "review_card_payment", "payment", payment_id, {"decision": req.decision})
     return updated
+
+
+@router.post("/payments/cash", status_code=status.HTTP_201_CREATED)
+def record_cash_payment_route(
+    req: CashPaymentCreateRequest,
+    admin: Dict[str, Any] = Depends(require_permission("payments.view")),
+    db: Database = Depends(get_db),
+):
+    payment = payment_service.record_cash_payment(db, req, admin)
+    record_audit_log(
+        db,
+        admin,
+        "record_cash_payment",
+        "payment",
+        payment["id"],
+        {"amount_toman": payment["amount_toman"], "target": payment["target_title"]},
+    )
+    return payment
 
 
 # ----------------- Local Media Library -----------------
