@@ -90,3 +90,43 @@ def delete_media_file(db: Database, media_id: str) -> None:
     if file_path.exists() and file_path.is_file():
         file_path.unlink()
     db.media_files.delete_one({"id": media_id})
+
+
+PUBLIC_ATTACHMENT_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
+RECEIPT_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+
+
+async def save_public_upload_bytes(
+    filename: str,
+    raw_bytes: bytes,
+    folder: str = "attachments",
+    images_only: bool = False,
+    max_mb: int = 10,
+) -> Dict[str, Any]:
+    """Persist public event attachments or card-transfer receipts onto the local server."""
+    settings = get_settings()
+    ext = Path(filename or "file.bin").suffix.lower()
+    allowed = RECEIPT_IMAGE_EXTS if images_only else PUBLIC_ATTACHMENT_EXTS
+    if ext not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"فرمت فایل ({ext}) مجاز نیست.",
+        )
+    if len(raw_bytes) > max_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"حجم فایل نباید بیشتر از {max_mb} مگابایت باشد.",
+        )
+
+    stored_filename = f"{uuid.uuid4().hex}{ext}"
+    sub_dir = settings.media_path / folder
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    target_path = sub_dir / stored_filename
+    target_path.write_bytes(raw_bytes)
+
+    return {
+        "original_filename": filename,
+        "stored_filename": stored_filename,
+        "url": f"/media/{folder}/{stored_filename}",
+        "size_bytes": len(raw_bytes),
+    }

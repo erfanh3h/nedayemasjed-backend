@@ -5,6 +5,7 @@ from pymongo.database import Database
 
 from app.core.security import utc_now
 from app.schemas.settings import (
+    CampaignCategoryItem,
     HomeSectionItem,
     NavLinkItem,
     SiteSettingsPatch,
@@ -23,7 +24,8 @@ def default_site_settings() -> Dict[str, Any]:
             NavLinkItem(id="nav_events", label="رویدادها و مراسمات", path="/events", visible=True, order=3),
             NavLinkItem(id="nav_donations", label="نذورات و حمایت", path="/donations", visible=True, order=4),
             NavLinkItem(id="nav_media", label="آرشیو رسانه", path="/media", visible=True, order=5),
-            NavLinkItem(id="nav_contact", label="ارتباط و درخواست‌ها", path="/contact", visible=True, order=6),
+            NavLinkItem(id="nav_qa", label="پرسش و پاسخ", path="/qa", visible=True, order=6),
+            NavLinkItem(id="nav_contact", label="ارتباط و پیگیری", path="/contact", visible=True, order=7),
         ],
         home_sections=[
             HomeSectionItem(id="sec_hero", type="hero", title="ندای مسجد", subtitle="", enabled=True, order=1, limit=1),
@@ -31,8 +33,17 @@ def default_site_settings() -> Dict[str, Any]:
             HomeSectionItem(id="sec_donations", type="quick_donations", title="پویش‌ها و نذورات مردمی", subtitle="مشارکت در امور خیر و عمران مسجد", enabled=True, order=3, limit=3),
             HomeSectionItem(id="sec_events", type="upcoming_events", title="رویدادها و مراسمات پیش‌رو", subtitle="ثبت‌نام آسان برای اعضا و مهمانان", enabled=True, order=4, limit=4),
             HomeSectionItem(id="sec_news", type="latest_news", title="تازه‌ترین اخبار ندای مسجد", subtitle="بازتاب فعالیت‌های فرهنگی و اجتماعی", enabled=True, order=5, limit=6),
-            HomeSectionItem(id="sec_media", type="media_showcase", title="آرشیو صوت، تصویر و سخنرانی", subtitle="برگزیده فایل‌های رسانه‌ای مسجد", enabled=True, order=6, limit=4),
-            HomeSectionItem(id="sec_eitaa", type="eitaa_banner", title="کانال رسمی ندای مسجد در ایتا", subtitle="برای دریافت سریع‌ترین اطلاعیه‌ها به @nedayemasjed بپیوندید", enabled=True, order=7, limit=1),
+            HomeSectionItem(id="sec_zikr", type="zikr_counter", title="صلوات‌شمار جمعی", subtitle="همراهی در ذکر جمعی نمازگزاران و همراهان کانال", enabled=True, order=6, limit=1),
+            HomeSectionItem(id="sec_qa", type="qa_highlights", title="پرسش و پاسخ شرعی و فرهنگی", subtitle="پاسخ به سوالات متداول و ارسال پرسش جدید", enabled=True, order=7, limit=4),
+            HomeSectionItem(id="sec_media", type="media_showcase", title="آرشیو صوت، تصویر و سخنرانی", subtitle="برگزیده فایل‌های رسانه‌ای مسجد", enabled=True, order=8, limit=4),
+            HomeSectionItem(id="sec_eitaa", type="eitaa_banner", title="کانال رسمی ندای مسجد در ایتا", subtitle="برای دریافت سریع‌ترین اطلاعیه‌ها به @nedayemasjed بپیوندید", enabled=True, order=9, limit=1),
+        ],
+        campaign_categories=[
+            CampaignCategoryItem(id="cat_1", label="کمک مومنانه و خیریه", order=1),
+            CampaignCategoryItem(id="cat_2", label="عمران و تجهیز مسجد", order=2),
+            CampaignCategoryItem(id="cat_3", label="نذورات و اطعام", order=3),
+            CampaignCategoryItem(id="cat_4", label="فعالیت‌های فرهنگی", order=4),
+            CampaignCategoryItem(id="cat_5", label="امور عمومی", order=5),
         ],
     )
     data = payload.model_dump()
@@ -41,15 +52,31 @@ def default_site_settings() -> Dict[str, Any]:
     return data
 
 
+def _merge_defaults(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure older existing settings docs seamlessly inherit newly added schema defaults."""
+    defaults = default_site_settings()
+    for top_key in ("campaign_categories", "header_highlights"):
+        if top_key not in doc or doc[top_key] is None:
+            doc[top_key] = defaults[top_key]
+    if not doc.get("campaign_categories"):
+        doc["campaign_categories"] = defaults["campaign_categories"]
+
+    merged_features = dict(defaults["features"])
+    merged_features.update(doc.get("features") or {})
+    doc["features"] = merged_features
+    return doc
+
+
 def get_site_settings(db: Database, public_only: bool = False) -> Dict[str, Any]:
     """Fetch site settings, initializing defaults if missing."""
     doc = db.site_settings.find_one({"key": SETTINGS_KEY})
     if not doc:
         doc = default_site_settings()
         db.site_settings.insert_one(doc.copy())
+    else:
+        doc = _merge_defaults(dict(doc))
     doc.pop("_id", None)
     if public_only:
-        # Strip private merchant / SMS secrets from public response
         features = dict(doc.get("features", {}))
         features.pop("zarinpal_merchant_id", None)
         features.pop("zibal_merchant_id", None)

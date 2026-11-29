@@ -251,3 +251,115 @@ def test_admin_rbac_access_levels_and_custom_permissions(client):
     assert upd.status_code == 200
     assert "settings.manage" in upd.json()["permissions"]
 
+
+def _make_receipt_png_bytes(text_like: bool = True) -> bytes:
+    import io
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (480, 640), (248, 250, 252))
+    if text_like:
+        draw = ImageDraw.Draw(img)
+        for y in range(40, 580, 28):
+            draw.rectangle([36, y, 444, y + 8], fill=(20, 30, 45))
+            draw.rectangle([60, y + 12, 310, y + 16], fill=(100, 115, 135))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_card_to_card_receipt_verification_and_duplicate_guard(client):
+    campaigns = client.get("/api/public/campaigns").json()["items"]
+    camp = campaigns[0]
+    before = camp["collected_amount_toman"]
+
+    good_receipt = _make_receipt_png_bytes(text_like=True)
+    res = client.post(
+        "/api/payments/card-transfer",
+        files={"receipt_file": ("receipt.png", good_receipt, "image/png")},
+        data={
+            "purpose": "donation",
+            "target_id": camp["id"],
+            "amount_toman": "250000",
+            "guest_name": "سعید کریمی",
+            "guest_mobile": "09125554433",
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["auto_approved"] is True
+    assert res.json()["payment"]["status"] == "paid"
+
+    updated = [c for c in client.get("/api/public/campaigns").json()["items"] if c["id"] == camp["id"]][0]
+    assert updated["collected_amount_toman"] == before + 250000
+
+    # Duplicate receipt image must be rejected (409)
+    dup = client.post(
+        "/api/payments/card-transfer",
+        files={"receipt_file": ("receipt2.png", good_receipt, "image/png")},
+        data={
+            "purpose": "donation",
+            "target_id": camp["id"],
+            "amount_toman": "250000",
+            "guest_name": "فیک",
+            "guest_mobile": "09125554499",
+        },
+    )
+    assert dup.status_code == 409
+
+    # Flat/blank suspicious image goes to pending_review and does NOT auto-credit until admin approves
+    blank_receipt = _make_receipt_png_bytes(text_like=False)
+    sus = client.post(
+        "/api/payments/card-transfer",
+        files={"receipt_file": ("blank.png", blank_receipt, "image/png")},
+        data={
+            "purpose": "donation",
+            "target_id": camp["id"],
+            "amount_toman": "100000",
+            "guest_name": "کاربر مشکوک",
+            "guest_mobile": "09129998877",
+        },
+    )
+    assert sus.status_code == 200, sus.text
+    assert sus.json()["auto_approved"] is False
+    assert sus.json()["payment"]["status"] == "pending_review"
+    pay_id = sus.json()["payment"]["id"]
+
+    still = [c for c in client.get("/api/public/campaigns").json()["items"] if c["id"] == camp["id"]][0]
+    assert still["collected_amount_toman"] == before + 250000
+
+    headers = _admin_headers(client)
+    approve = client.patch(
+        f"/api/admin/payments/{pay_id}/review",
+        headers=headers,
+        json={"decision": "approve", "admin_note": "تایید دستی"},
+    )
+    assert approve.status_code == 200
+    assert approve.json()["status"] == "paid"
+
+
+def test_event_attachment_header_highlights_zikr_and_faqs(client):
+    att = client.post(
+        "/api/public/uploads/attachment",
+        files={"file": ("doc.png", _make_receipt_png_bytes(True), "image/png")},
+        data={"kind": "image"},
+    )
+    assert att.status_code == 200
+    assert att.json()["url"].startswith("/media/attachments/")
+
+    home = client.get("/api/public/home").json()
+    assert len(home["header_highlights"]) >= 1
+    assert len(home["settings"]["campaign_categories"]) >= 3
+
+    z1 = client.post("/api/public/zikr/increment?amount=5").json()["count"]
+    assert z1 >= 5
+
+    ask = client.post(
+        "/api/public/faqs/ask",
+        json={
+            "question": "زمان برگزاری کلاس قرآن چه روزی است؟",
+            "guest_name": "زهرا",
+            "guest_mobile": "09123334455",
+        },
+    )
+    assert ask.status_code == 200
+
+

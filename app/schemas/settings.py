@@ -23,6 +23,8 @@ class HomeSectionItem(BaseModel):
         "upcoming_events",
         "latest_news",
         "media_showcase",
+        "zikr_counter",
+        "qa_highlights",
         "eitaa_banner",
         "custom_banner",
     ]
@@ -31,6 +33,20 @@ class HomeSectionItem(BaseModel):
     enabled: bool = True
     order: int = 0
     limit: int = 6
+
+
+class CampaignCategoryItem(BaseModel):
+    id: str
+    label: str = Field(..., min_length=1, max_length=60)
+    order: int = 0
+
+
+class HeaderHighlightItem(BaseModel):
+    id: str
+    title: str = Field(..., min_length=1, max_length=120)
+    url: str = Field(..., min_length=1, max_length=240)
+    badge: str = Field(default="ویژه", max_length=30)
+    enabled: bool = True
 
 
 class ThemeSettings(BaseModel):
@@ -59,14 +75,14 @@ class ContactSettings(BaseModel):
 
 
 class PrayerTimesSettings(BaseModel):
-    city: str = "تهران"
+    city: str = "قم"
     fajr: str = "05:18"
     sunrise: str = "06:46"
     dhuhr: str = "12:03"
     asr: str = "15:10"
     maghrib: str = "17:38"
     isha: str = "18:45"
-    note: str = "اوقات شرعی به افق شهر انتخاب‌شده (قابل ویرایش از پنل مدیریت)"
+    note: str = "محاسبه خودکار اوقات شرعی بر اساس استان انتخابی کاربر"
 
 
 class FeatureSettings(BaseModel):
@@ -76,11 +92,20 @@ class FeatureSettings(BaseModel):
     enable_user_registration: bool = True
     enable_otp_login: bool = True
     enable_password_login: bool = True
+    enable_direct_gateway: bool = False
+    direct_gateway_note: str = "درگاه پرداخت مستقیم بانکی هنوز متصل نشده است (به‌زودی فعال می‌شود)"
     active_payment_gateway: Literal["sandbox", "zarinpal", "zibal"] = "sandbox"
     zarinpal_merchant_id: str = ""
     zibal_merchant_id: str = ""
+    enable_card_transfer: bool = True
+    card_number: str = "6037997750024359"
+    card_holder_name: str = "پایگاه فرهنگی ندای مسجد"
     sms_provider: Literal["sandbox", "kavenegar", "smsir"] = "sandbox"
     sms_api_key: str = ""
+    zikr_enabled: bool = True
+    zikr_title: str = "صلوات‌شمار جمعی ندای مسجد"
+    zikr_phrase: str = "اللّهُمَّ صَلِّ عَلَی مُحَمَّدٍ وَ آلِ مُحَمَّدٍ"
+    zikr_goal: int = 14000
 
 
 class SiteSettingsPayload(BaseModel):
@@ -95,6 +120,8 @@ class SiteSettingsPayload(BaseModel):
     features: FeatureSettings = Field(default_factory=FeatureSettings)
     navigation_links: List[NavLinkItem] = Field(default_factory=list)
     home_sections: List[HomeSectionItem] = Field(default_factory=list)
+    campaign_categories: List[CampaignCategoryItem] = Field(default_factory=list)
+    header_highlights: List[HeaderHighlightItem] = Field(default_factory=list)
     custom_css: str = ""
 
 
@@ -110,4 +137,6 @@ class SiteSettingsPatch(BaseModel):
     features: Optional[FeatureSettings] = None
     navigation_links: Optional[List[NavLinkItem]] = None
     home_sections: Optional[List[HomeSectionItem]] = None
+    campaign_categories: Optional[List[CampaignCategoryItem]] = None
+    header_highlights: Optional[List[HeaderHighlightItem]] = None
     custom_css: Optional[str] = None

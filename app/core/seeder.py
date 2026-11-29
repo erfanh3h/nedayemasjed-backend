@@ -50,6 +50,7 @@ def seed_initial_data(db: Database) -> None:
                 "eitaa_message_url": "https://eitaa.com/nedayemasjed",
                 "is_pinned": True,
                 "is_published": True,
+                "show_in_header": True,
                 "views_count": 124,
                 "created_at": now,
                 "updated_at": now,
@@ -127,6 +128,7 @@ def seed_initial_data(db: Database) -> None:
                 ],
                 "status": "published",
                 "is_featured": True,
+                "show_in_header": True,
                 "created_at": now,
                 "updated_at": now,
             },
@@ -159,6 +161,7 @@ def seed_initial_data(db: Database) -> None:
                 ],
                 "status": "published",
                 "is_featured": True,
+                "show_in_header": True,
                 "created_at": now,
                 "updated_at": now,
             },
@@ -205,7 +208,7 @@ def seed_initial_data(db: Database) -> None:
                 "title": "صندوق کمک مومنانه و حمایت از نیازمندان",
                 "slug": "momenaneh-fund",
                 "description": "تامین سبدهای معیشتی و کمک‌های فوری برای خانواده‌های کم‌برخوردار تحت پوشش مسجد.",
-                "category": "charity",
+                "category": "کمک مومنانه و خیریه",
                 "cover_image_url": "",
                 "goal_amount_toman": 50000000,
                 "collected_amount_toman": 18500000,
@@ -213,6 +216,7 @@ def seed_initial_data(db: Database) -> None:
                 "allow_guest": True,
                 "is_active": True,
                 "is_featured": True,
+                "show_in_header": False,
                 "created_at": now,
                 "updated_at": now,
             },
@@ -221,7 +225,7 @@ def seed_initial_data(db: Database) -> None:
                 "title": "نوسازی سیستم صوتی و تجهیز فضای فرهنگی مسجد",
                 "slug": "mosque-equipment-fund",
                 "description": "مشارکت در بهبود تجهیزات صوتی شبستان و آماده‌سازی سالن جلسات نوجوانان.",
-                "category": "construction",
+                "category": "عمران و تجهیز مسجد",
                 "cover_image_url": "",
                 "goal_amount_toman": 30000000,
                 "collected_amount_toman": 9200000,
@@ -229,8 +233,48 @@ def seed_initial_data(db: Database) -> None:
                 "allow_guest": True,
                 "is_active": True,
                 "is_featured": True,
+                "show_in_header": False,
                 "created_at": now,
                 "updated_at": now,
             },
         ]
         db.campaigns.insert_many(starter_campaigns)
+
+    # 6. Starter Zikr Counter
+    if not db.zikr_stats.find_one({"key": "global_salavat"}):
+        db.zikr_stats.insert_one(
+            {
+                "key": "global_salavat",
+                "count": 3420,
+                "updated_at": now,
+            }
+        )
+
+    # 7. Starter FAQs (پرسش و پاسخ)
+    if db.faqs.count_documents({}) == 0:
+        db.faqs.insert_many(
+            [
+                {
+                    "id": new_id("faq"),
+                    "question": "چگونه می‌توانم بدون ثبت‌نام در سایت، در مراسمات یا نذورات مشارکت کنم؟",
+                    "answer": "در تمامی رویدادهای عمومی و پویش‌های نذورات، بخش ثبت‌نام مهمان فعال است و تنها با وارد کردن نام و شماره موبایل می‌توانید اقدام و کد پیگیری دریافت کنید.",
+                    "category": "راهنمای سایت",
+                    "actor_type": "admin",
+                    "asked_by": "مدیریت",
+                    "is_published": True,
+                    "is_featured": True,
+                    "created_at": now,
+                },
+                {
+                    "id": new_id("faq"),
+                    "question": "ارسال فیش کارت به کارت چگونه بررسی و تایید می‌شود؟",
+                    "answer": "پس از واریز به شماره کارت اعلام‌شده و بارگذاری تصویر فیش، سامانه به صورت خودکار اصالت اولیه تصویر و عدم تکراری بودن آن را بررسی و مبلغ را در لحظه به پویش اضافه می‌کند؛ در صورت نیاز به تطبیق دستی، در صف تایید مدیر بررسی خواهد شد.",
+                    "category": "نذورات و پرداخت",
+                    "actor_type": "admin",
+                    "asked_by": "مدیریت",
+                    "is_published": True,
+                    "is_featured": True,
+                    "created_at": now,
+                },
+            ]
+        )

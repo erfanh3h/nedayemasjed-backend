@@ -1,5 +1,7 @@
 """Admin panel API routes: auth, dynamic settings, content, events, media, payments, reports, and granular RBAC."""
 
+import csv
+import io
 import json
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -25,10 +27,11 @@ from app.schemas.common import new_id, slugify_text
 from app.schemas.content import PostCreate, PostUpdate
 from app.schemas.events import EventCreate, EventRegistrationStatusUpdate, EventUpdate
 from app.schemas.media import MediaUpdateRequest
-from app.schemas.payments import CampaignCreate, CampaignUpdate
+from app.schemas.payments import CampaignCreate, CampaignUpdate, CardPaymentReviewRequest
+from app.schemas.qa import FaqAdminUpsert
 from app.schemas.settings import SiteSettingsPatch
 from app.schemas.submissions import SubmissionUpdate
-from app.services import auth_service, event_service, media_service, report_service
+from app.services import auth_service, event_service, media_service, payment_service, report_service
 from app.services.audit_service import record_audit_log
 from app.services.settings_service import get_site_settings, update_site_settings
 
@@ -253,6 +256,35 @@ def list_event_registrations(
     return {"items": items}
 
 
+@router.get("/events/{event_id}/registrations.csv")
+def export_event_registrations_csv(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("registrations.manage")),
+    db: Database = Depends(get_db),
+):
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    writer.writerow(["کد پیگیری", "نام", "موبایل", "نوع کاربر", "وضعیت", "پاسخ‌ها", "تاریخ"])
+    for r in db.event_registrations.find({"event_id": event_id}).sort("created_at", -1):
+        writer.writerow(
+            [
+                r.get("tracking_code", ""),
+                r.get("full_name", ""),
+                r.get("mobile", ""),
+                "عضو" if r.get("actor_type") == "user" else "مهمان",
+                r.get("status", ""),
+                json.dumps(r.get("answers", {}), ensure_ascii=False),
+                r.get("created_at", ""),
+            ]
+        )
+    return Response(
+        content=output.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="event-{event_id}-registrations.csv"'},
+    )
+
+
 @router.patch("/registrations/{reg_id}")
 def update_registration_status(
     reg_id: str,
@@ -365,6 +397,18 @@ def list_admin_payments(
         ]
     items = _clean_docs(list(db.payments.find(query).sort("created_at", -1).limit(300)))
     return {"items": items}
+
+
+@router.patch("/payments/{payment_id}/review")
+def review_card_payment(
+    payment_id: str,
+    req: CardPaymentReviewRequest,
+    admin: Dict[str, Any] = Depends(require_permission("payments.view")),
+    db: Database = Depends(get_db),
+):
+    updated = payment_service.admin_review_card_payment(db, payment_id, req)
+    record_audit_log(db, admin, "review_card_payment", "payment", payment_id, {"decision": req.decision})
+    return updated
 
 
 # ----------------- Local Media Library -----------------
@@ -502,6 +546,65 @@ def update_submission(
     updated.pop("_id", None)
     record_audit_log(db, admin, "update_submission", "submission", submission_id)
     return updated
+
+
+# ----------------- FAQs / Q&A -----------------
+
+
+@router.get("/faqs")
+def list_admin_faqs(
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    items = _clean_docs(list(db.faqs.find({}).sort("created_at", -1)))
+    return {"items": items}
+
+
+@router.post("/faqs", status_code=status.HTTP_201_CREATED)
+def create_admin_faq(
+    req: FaqAdminUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    doc = req.model_dump()
+    doc["id"] = new_id("faq")
+    doc["actor_type"] = "admin"
+    doc["asked_by"] = admin["full_name"]
+    doc["created_at"] = utc_now().isoformat()
+    db.faqs.insert_one(doc)
+    doc.pop("_id", None)
+    record_audit_log(db, admin, "create_faq", "faq", doc["id"])
+    return doc
+
+
+@router.put("/faqs/{faq_id}")
+def update_admin_faq(
+    faq_id: str,
+    req: FaqAdminUpsert,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    if not db.faqs.find_one({"id": faq_id}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پرسش یافت نشد.")
+    db.faqs.update_one({"id": faq_id}, {"$set": req.model_dump()})
+    updated = db.faqs.find_one({"id": faq_id})
+    assert updated is not None
+    updated.pop("_id", None)
+    record_audit_log(db, admin, "update_faq", "faq", faq_id)
+    return updated
+
+
+@router.delete("/faqs/{faq_id}")
+def delete_admin_faq(
+    faq_id: str,
+    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    db: Database = Depends(get_db),
+):
+    res = db.faqs.delete_one({"id": faq_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پرسش یافت نشد.")
+    record_audit_log(db, admin, "delete_faq", "faq", faq_id)
+    return {"deleted": True}
 
 
 # ----------------- Reports & Exports -----------------

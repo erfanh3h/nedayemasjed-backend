@@ -9,7 +9,7 @@ from app.schemas.common import normalize_mobile
 class CustomFieldSchema(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     label: str = Field(..., min_length=1, max_length=100)
-    field_type: Literal["text", "number", "select", "checkbox", "textarea"] = "text"
+    field_type: Literal["text", "number", "select", "checkbox", "textarea", "file", "image"] = "text"
     required: bool = False
     options: List[str] = Field(default_factory=list)
     placeholder: str = ""
@@ -33,6 +33,7 @@ class EventCreate(BaseModel):
     custom_fields: List[CustomFieldSchema] = Field(default_factory=list)
     status: Literal["published", "draft", "closed"] = "published"
     is_featured: bool = False
+    show_in_header: bool = False
 
 
 class EventUpdate(BaseModel):
@@ -53,6 +54,7 @@ class EventUpdate(BaseModel):
     custom_fields: Optional[List[CustomFieldSchema]] = None
     status: Optional[Literal["published", "draft", "closed"]] = None
     is_featured: Optional[bool] = None
+    show_in_header: Optional[bool] = None
 
 
 class EventRegistrationRequest(BaseModel):

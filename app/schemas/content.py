@@ -15,6 +15,7 @@ class PostCreate(BaseModel):
     eitaa_message_url: str = ""
     is_pinned: bool = False
     is_published: bool = True
+    show_in_header: bool = False
 
 
 class PostUpdate(BaseModel):
@@ -28,3 +29,4 @@ class PostUpdate(BaseModel):
     eitaa_message_url: Optional[str] = None
     is_pinned: Optional[bool] = None
     is_published: Optional[bool] = None
+    show_in_header: Optional[bool] = None

@@ -1,15 +1,17 @@
-"""Public website API routes: settings, posts, events, campaigns, media, and submissions."""
+"""Public website API routes: settings, highlights, posts, events, campaigns, attachments, media, zikr, and Q&A."""
 
-from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pymongo.database import Database
 
 from app.core.database import get_db
 from app.core.security import get_optional_user, utc_now
 from app.schemas.common import new_id
 from app.schemas.events import EventRegistrationRequest
+from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
 from app.services import event_service, resolve_actor
+from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
 router = APIRouter(prefix="/api/public", tags=["Public Website"])
@@ -21,15 +23,63 @@ def _clean_list(docs):
     return docs
 
 
+def _build_header_highlights(db: Database, settings: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Aggregate important posts, events, campaigns, and custom items marked for the main header."""
+    highlights: List[Dict[str, str]] = []
+    for item in settings.get("header_highlights", []):
+        if item.get("enabled", True):
+            highlights.append(
+                {
+                    "id": item["id"],
+                    "title": item["title"],
+                    "url": item["url"],
+                    "badge": item.get("badge") or "ویژه",
+                }
+            )
+    for evt in db.events.find({"status": "published", "show_in_header": True}).limit(4):
+        highlights.append(
+            {
+                "id": evt["id"],
+                "title": evt["title"],
+                "url": f"/events/{evt['slug']}",
+                "badge": "رویداد مهم",
+            }
+        )
+    for post in db.posts.find({"is_published": True, "show_in_header": True}).limit(4):
+        highlights.append(
+            {
+                "id": post["id"],
+                "title": post["title"],
+                "url": f"/news/{post['slug']}",
+                "badge": "خبر ویژه",
+            }
+        )
+    for camp in db.campaigns.find({"is_active": True, "show_in_header": True}).limit(3):
+        highlights.append(
+            {
+                "id": camp["id"],
+                "title": camp["title"],
+                "url": f"/donations?campaign={camp['slug']}",
+                "badge": "پویش فوری",
+            }
+        )
+    return highlights
+
+
 @router.get("/settings")
 def public_settings(db: Database = Depends(get_db)):
-    return get_site_settings(db, public_only=True)
+    settings = get_site_settings(db, public_only=True)
+    settings["resolved_header_highlights"] = _build_header_highlights(db, settings)
+    return settings
 
 
 @router.get("/home")
 def public_home_bundle(db: Database = Depends(get_db)):
     """Single aggregated payload for fast public homepage rendering."""
     settings = get_site_settings(db, public_only=True)
+    header_highlights = _build_header_highlights(db, settings)
+    settings["resolved_header_highlights"] = header_highlights
+
     posts = _clean_list(
         list(
             db.posts.find({"is_published": True})
@@ -58,13 +108,41 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(8)
         )
     )
+    faqs = _clean_list(
+        list(
+            db.faqs.find({"is_published": True})
+            .sort([("is_featured", -1), ("created_at", -1)])
+            .limit(6)
+        )
+    )
+    zikr_doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
     return {
         "settings": settings,
+        "header_highlights": header_highlights,
         "posts": posts,
         "events": events,
         "campaigns": campaigns,
         "media": media,
+        "faqs": faqs,
+        "zikr_count": int(zikr_doc.get("count", 0)),
     }
+
+
+@router.post("/uploads/attachment")
+async def upload_public_attachment(
+    file: UploadFile = File(...),
+    kind: str = Form(default="file"),
+):
+    """Allow visitors/members to upload image or document attachments for event registration forms."""
+    raw = await file.read()
+    saved = await save_public_upload_bytes(
+        filename=file.filename or "attachment.bin",
+        raw_bytes=raw,
+        folder="attachments",
+        images_only=(kind == "image"),
+        max_mb=10,
+    )
+    return saved
 
 
 @router.get("/posts")
@@ -148,9 +226,12 @@ def register_event(
 
 
 @router.get("/campaigns")
-def list_public_campaigns(db: Database = Depends(get_db)):
+def list_public_campaigns(category: Optional[str] = None, db: Database = Depends(get_db)):
+    query: Dict[str, Any] = {"is_active": True}
+    if category:
+        query["category"] = category
     items = _clean_list(
-        list(db.campaigns.find({"is_active": True}).sort([("is_featured", -1), ("created_at", -1)]))
+        list(db.campaigns.find(query).sort([("is_featured", -1), ("created_at", -1)]))
     )
     return {"items": items}
 
@@ -190,6 +271,64 @@ def list_public_media(
         query["category"] = category
     items = _clean_list(list(db.media_files.find(query).sort("created_at", -1).limit(limit)))
     return {"items": items}
+
+
+@router.get("/zikr")
+def get_zikr_counter(db: Database = Depends(get_db)):
+    doc = db.zikr_stats.find_one({"key": "global_salavat"}) or {"count": 0}
+    return {"count": int(doc.get("count", 0))}
+
+
+@router.post("/zikr/increment")
+def increment_zikr_counter(amount: int = Query(default=1, ge=1, le=100), db: Database = Depends(get_db)):
+    now = utc_now().isoformat()
+    db.zikr_stats.update_one(
+        {"key": "global_salavat"},
+        {"$inc": {"count": amount}, "$set": {"updated_at": now}},
+        upsert=True,
+    )
+    doc = db.zikr_stats.find_one({"key": "global_salavat"})
+    return {"count": int(doc.get("count", 0)) if doc else amount}
+
+
+@router.get("/faqs")
+def list_public_faqs(category: Optional[str] = None, db: Database = Depends(get_db)):
+    query: Dict[str, Any] = {"is_published": True}
+    if category:
+        query["category"] = category
+    items = _clean_list(list(db.faqs.find(query).sort([("is_featured", -1), ("created_at", -1)])))
+    return {"items": items}
+
+
+@router.post("/faqs/ask")
+def ask_public_question(
+    req: FaqAskRequest,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    db: Database = Depends(get_db),
+):
+    actor_type, user_id, full_name, mobile = resolve_actor(
+        user=user,
+        guest_name=req.guest_name,
+        guest_mobile=req.guest_mobile,
+        require_auth=False,
+        allow_guest=True,
+    )
+    doc = {
+        "id": new_id("faq"),
+        "question": req.question.strip(),
+        "answer": "",
+        "category": req.category.strip() or "احکام و معارف",
+        "actor_type": actor_type,
+        "user_id": user_id,
+        "asked_by": full_name,
+        "mobile": mobile,
+        "is_published": False,
+        "is_featured": False,
+        "created_at": utc_now().isoformat(),
+    }
+    db.faqs.insert_one(doc)
+    doc.pop("_id", None)
+    return {"faq": doc}
 
 
 @router.post("/submissions")
@@ -239,6 +378,7 @@ def track_by_code(tracking_code: str, db: Database = Depends(get_db)):
             "title": pay["target_title"],
             "amount_toman": pay["amount_toman"],
             "status": pay["status"],
+            "payment_method": pay.get("payment_method", "gateway"),
             "ref_id": pay.get("ref_id"),
             "full_name": pay.get("full_name"),
             "actor_type": pay.get("actor_type"),
