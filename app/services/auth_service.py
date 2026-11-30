@@ -136,6 +136,21 @@ def update_admin_account(db: Database, admin_id: str, req: AdminUpdateRequest) -
     admin = db.admins.find_one({"id": admin_id})
     if not admin:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="مدیر یافت نشد.")
+
+    # Prevent demoting or deactivating the last active superadmin
+    if admin.get("role") == "superadmin" and admin.get("is_active", True):
+        will_deactivate = req.is_active is False
+        will_demote = req.role is not None and req.role != "superadmin"
+        if will_deactivate or will_demote:
+            other_superadmins = db.admins.count_documents(
+                {"role": "superadmin", "is_active": True, "id": {"$ne": admin_id}}
+            )
+            if other_superadmins == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="حداقل یک مدیر کل فعال باید در سیستم باقی بماند.",
+                )
+
     updates: Dict[str, Any] = {}
     if req.full_name is not None:
         updates["full_name"] = req.full_name.strip()

@@ -14,6 +14,7 @@ from app.core.permissions import ALL_PERMISSIONS, ROLE_DEFINITIONS, resolve_admi
 from app.core.security import (
     get_current_admin,
     hash_password,
+    require_any_permission,
     require_permission,
     utc_now,
     verify_password,
@@ -218,12 +219,11 @@ def delete_post(
 def list_admin_events(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(get_current_admin),
+    admin: Dict[str, Any] = Depends(
+        require_any_permission("events.manage", "registrations.manage", "youth.manage", "basij.manage")
+    ),
     db: Database = Depends(get_db),
 ):
-    # Accessible to event managers and registration moderators
-    if not any(p in admin.get("permissions", []) for p in ("*", "events.manage", "registrations.manage")):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی به رویدادها ندارید.")
     query: Dict[str, Any] = {}
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
@@ -352,7 +352,7 @@ def update_registration_status(
 
 @router.get("/campaigns")
 def list_admin_campaigns(
-    admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
+    admin: Dict[str, Any] = Depends(require_any_permission("campaigns.manage", "payments.view")),
     db: Database = Depends(get_db),
 ):
     payment_service.release_expired_gateway_reservations(db)
@@ -1050,9 +1050,9 @@ def delete_admin_basij_program(
 
 
 def _assert_program_enrollment_permission(admin: Dict[str, Any], kind: Optional[str]) -> Optional[str]:
-    """Allow youth_manager/basij_manager/site_manager/superadmin to view/export permitted program enrollments."""
+    """Allow superadmin, registrations.manage, youth.manage, and basij.manage to view/export permitted enrollments."""
     perms = set(admin.get("permissions", []))
-    is_global = "*" in perms or ("youth.manage" in perms and "basij.manage" in perms)
+    is_global = "*" in perms or "registrations.manage" in perms or ("youth.manage" in perms and "basij.manage" in perms)
     if is_global:
         return kind
     if kind == "youth":
@@ -1067,8 +1067,6 @@ def _assert_program_enrollment_permission(admin: Dict[str, Any], kind: Optional[
         return "youth"
     if "basij.manage" in perms:
         return "basij"
-    if "registrations.manage" in perms:
-        return kind
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="دسترسی کافی ندارید.")
 
 
@@ -1325,6 +1323,11 @@ def update_admin(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="امکان تغییر نقش حساب فعلی خودتان وجود ندارد.",
+            )
+        if req.custom_permissions is not None and admin.get("role") != "superadmin" and "admins.manage" not in req.custom_permissions:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="امکان حذف مجوز مدیریت مدیران از حساب فعلی خودتان وجود ندارد.",
             )
     updated = auth_service.update_admin_account(db, target_admin_id, req)
     record_audit_log(db, admin, "update_admin", "admin", target_admin_id)

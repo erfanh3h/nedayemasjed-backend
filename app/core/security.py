@@ -141,3 +141,18 @@ def require_permission(permission: str):
         return admin
 
     return _checker
+
+
+def require_any_permission(*permissions: str):
+    """Dependency factory allowing an admin who holds at least one of the listed permission keys."""
+
+    def _checker(admin: Dict[str, Any] = Depends(get_current_admin)) -> Dict[str, Any]:
+        if not any(admin_has_permission(admin, perm) for perm in permissions):
+            joined = " یا ".join(permissions)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"حداقل یکی از مجوزهای لازم ({joined}) در سطح دسترسی شما تعریف نشده است.",
+            )
+        return admin
+
+    return _checker
