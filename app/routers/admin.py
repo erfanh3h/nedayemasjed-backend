@@ -47,11 +47,17 @@ from app.schemas.payments import (
 from app.schemas.qa import FaqAdminUpsert
 from app.schemas.settings import SiteSettingsPatch
 from app.schemas.submissions import SubmissionUpdate
-from app.services import auth_service, backup_service, event_service, media_service, payment_service, report_service
+from app.services import auth_service, backup_service, category_service, event_service, media_service, payment_service, report_service
 from app.services.audit_service import record_audit_log
 from app.services.settings_service import get_site_settings, update_site_settings
 
 router = APIRouter(prefix="/api/admin", tags=["Admin Panel"])
+
+
+class CategoryCreateRequest(BaseModel):
+    scope: Literal["news", "events", "charity"]
+    label: str = Field(..., min_length=1, max_length=100)
+    key: Optional[str] = None
 
 
 def _clean_docs(docs):

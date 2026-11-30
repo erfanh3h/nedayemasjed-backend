@@ -27,6 +27,10 @@ def is_registration_deadline_passed(event: Dict[str, Any], now: Optional[Any] = 
     if deadline_utc is None:
         return False
     current = now if now is not None else utc_now()
+    # utc_now() returns a naive datetime; ensure deadline is also naive UTC for comparison
+    if deadline_utc.tzinfo is not None:
+        from datetime import timezone as _tz
+        deadline_utc = deadline_utc.astimezone(_tz.utc).replace(tzinfo=None)
     return current > deadline_utc
 
 
