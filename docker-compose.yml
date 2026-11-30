@@ -1,0 +1,65 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ${BACKEND_CONTEXT:-.}
+    restart: unless-stopped
+    environment:
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-nedayemasjed_db}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-this-to-a-long-random-secret-key}
+      DEFAULT_ADMIN_USERNAME: ${DEFAULT_ADMIN_USERNAME:-admin}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-ChangeMeStrongPass!123}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    volumes:
+      - backend_media:/app/media
+      - backend_backups:/app/Backups
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ${FRONTEND_CONTEXT:-https://github.com/erfanh3h/nedayemasjed-frontend.git#main}
+    restart: unless-stopped
+    environment:
+      PORT: "4001"
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "4001:4001"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  admin:
+    build:
+      context: ${ADMIN_CONTEXT:-https://github.com/erfanh3h/nedayemasjed-admin.git#main}
+    restart: unless-stopped
+    environment:
+      PORT: "4002"
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "4002:4002"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  mongo_data:
+  backend_media:
+  backend_backups:

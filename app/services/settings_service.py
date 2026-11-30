@@ -50,6 +50,7 @@ def default_site_settings() -> Dict[str, Any]:
             CampaignCategoryItem(id="cat_5", label="امور عمومی", order=5),
         ],
         youth_join_fields=[
+            CustomFieldSchema(name="y_birth_date", label="تاریخ تولد (شمسی)", field_type="date", required=False),
             CustomFieldSchema(name="y_age", label="سن / پایه تحصیلی", field_type="text", required=False),
             CustomFieldSchema(
                 name="y_interest",
@@ -68,6 +69,7 @@ def default_site_settings() -> Dict[str, Any]:
                 required=False,
                 options=["حلقه صالحین", "گروه جهادی و محرومیت‌زدایی", "تربیت بدنی و ورزشی", "علمی و فرهنگی"],
             ),
+            CustomFieldSchema(name="b_birth_date", label="تاریخ تولد / شروع همکاری (شمسی)", field_type="date", required=False),
             CustomFieldSchema(name="b_skill", label="مهارت یا تخصص قابل ارائه", field_type="text", required=False),
             CustomFieldSchema(name="b_note", label="توضیحات یا زمان حضور آزاد", field_type="textarea", required=False),
         ],
@@ -104,6 +106,8 @@ def _merge_defaults(doc: Dict[str, Any]) -> Dict[str, Any]:
     merged_features.pop("enable_password_login", None)
     if merged_features.get("zikr_goal") == 14000:
         merged_features["zikr_goal"] = 124000
+    if merged_features.get("card_holder_name") in ("", None, "پایگاه فرهنگی ندای مسجد"):
+        merged_features["card_holder_name"] = "مسجد امام سجاد علیه السلام"
     doc["features"] = merged_features
 
     merged_contact = dict(defaults["contact"])

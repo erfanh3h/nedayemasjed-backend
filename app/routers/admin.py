@@ -759,6 +759,7 @@ def send_message_to_users(
             "message": req.message.strip(),
             "status": "resolved",
             "admin_note": "",
+            "is_read": False,
             "created_at": now,
         }
         db.submissions.insert_one(doc)

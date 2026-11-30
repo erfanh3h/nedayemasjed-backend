@@ -103,7 +103,7 @@ class FeatureSettings(BaseModel):
     zibal_merchant_id: str = ""
     enable_card_transfer: bool = True
     card_number: str = "6037997750024359"
-    card_holder_name: str = "پایگاه فرهنگی ندای مسجد"
+    card_holder_name: str = "مسجد امام سجاد علیه السلام"
     sms_provider: Literal["sandbox", "ippanel", "kavenegar", "smsir"] = "sandbox"
     sms_api_key: str = ""
     sms_pattern_code: str = ""

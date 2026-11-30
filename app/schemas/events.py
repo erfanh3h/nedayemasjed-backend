@@ -38,6 +38,7 @@ class EventCreate(BaseModel):
     location: str = Field(default="صحن اصلی مسجد", max_length=200)
     start_at: str = Field(..., min_length=4, max_length=60)
     end_at: str = Field(default="", max_length=60)
+    registration_deadline: str = Field(default="", max_length=80)
     capacity: int = Field(default=0, ge=0)  # 0 = unlimited
     requires_auth: bool = False  # True = only logged-in users can register/act
     is_paid: bool = False
@@ -59,6 +60,7 @@ class EventUpdate(BaseModel):
     location: Optional[str] = None
     start_at: Optional[str] = None
     end_at: Optional[str] = None
+    registration_deadline: Optional[str] = None
     capacity: Optional[int] = Field(default=None, ge=0)
     requires_auth: Optional[bool] = None
     is_paid: Optional[bool] = None

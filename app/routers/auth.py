@@ -1,7 +1,7 @@
 """Public user authentication, OTP, profile, and personal activity history routes."""
 
 from typing import Any, Dict
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo.database import Database
 
 from app.core.database import get_db
@@ -131,3 +131,51 @@ def my_faqs(
         ).sort("created_at", -1)
     )
     return {"items": _strip_mongo_ids(items)}
+
+
+@router.get("/me/messages")
+def my_received_messages(
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    """Return messages received by the logged-in user (direct admin messages and replies)."""
+    ownership = {"$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}]}
+    raw_items = list(
+        db.submissions.find(
+            {
+                "$and": [
+                    ownership,
+                    {
+                        "$or": [
+                            {"type": "admin_message"},
+                            {"admin_note": {"$exists": True, "$ne": ""}},
+                        ]
+                    },
+                ]
+            }
+        ).sort("created_at", -1)
+    )
+    items = _strip_mongo_ids(raw_items)
+    unread_count = sum(1 for item in items if not item.get("is_read", False))
+    return {"items": items, "unread_count": unread_count}
+
+
+@router.post("/me/messages/{message_id}/read")
+def mark_my_message_read(
+    message_id: str,
+    user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    """Mark a received message belonging to the logged-in user as read."""
+    query = {
+        "id": message_id,
+        "$or": [{"user_id": user["id"]}, {"mobile": user["mobile"]}],
+    }
+    doc = db.submissions.find_one(query)
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پیام مورد نظر یافت نشد.")
+    db.submissions.update_one(
+        {"id": message_id},
+        {"$set": {"is_read": True, "read_at": utc_now().isoformat()}},
+    )
+    return {"ok": True, "id": message_id}
