@@ -3,7 +3,7 @@
 from datetime import timedelta
 import threading
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Literal, Optional, Tuple
 
 import httpx
 from fastapi import HTTPException, UploadFile, status
@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.security import utc_now
 from app.schemas.common import new_id
 from app.schemas.payments import (
+    CardPaymentEditRequest,
     CardPaymentReviewRequest,
     CashPaymentCreateRequest,
     PaymentInitiateRequest,
@@ -50,14 +51,18 @@ def _format_toman_fa(amount: int) -> str:
 
 
 def enrich_campaign_capacity(campaign: Dict[str, Any]) -> Dict[str, Any]:
-    """Attach computed capacity fields (reserved, remaining, is_completed) to a campaign doc."""
+    """Attach computed capacity fields (is_unlimited, reserved, remaining, is_completed) to a campaign doc."""
     out = _clean_doc(campaign)
-    goal = max(0, int(out.get("goal_amount_toman") or 0))
+    raw_goal = max(0, int(out.get("goal_amount_toman") or 0))
+    is_unlimited = bool(out.get("is_unlimited")) or raw_goal <= 0
+    goal = 0 if is_unlimited else raw_goal
     collected = max(0, int(out.get("collected_amount_toman") or 0))
     reserved = max(0, int(out.get("reserved_amount_toman") or 0))
+    out["is_unlimited"] = is_unlimited
+    out["goal_amount_toman"] = goal
     out["collected_amount_toman"] = collected
     out["reserved_amount_toman"] = reserved
-    if goal > 0:
+    if not is_unlimited and goal > 0:
         remaining = max(0, goal - collected - reserved)
         out["remaining_amount_toman"] = remaining
         out["is_completed"] = remaining == 0
@@ -165,6 +170,8 @@ def _precheck_campaign_capacity(db: Database, campaign_id: str, amount_toman: in
             status_code=status.HTTP_404_NOT_FOUND,
             detail="پویش یا صندوق نذورات مورد نظر فعال نیست.",
         )
+    if bool(camp.get("is_unlimited")):
+        return
     goal = max(0, int(camp.get("goal_amount_toman") or 0))
     if goal <= 0:
         return
@@ -199,6 +206,7 @@ def _atomic_claim_campaign_capacity(
         "id": campaign_id,
         "is_active": {"$ne": False},
         "$or": [
+            {"is_unlimited": True},
             {"goal_amount_toman": {"$lte": 0}},
             {"goal_amount_toman": {"$exists": False}},
             {
@@ -232,10 +240,11 @@ def _atomic_claim_campaign_capacity(
             if not camp:
                 updated = None
             else:
-                goal = max(0, int(camp.get("goal_amount_toman") or 0))
+                is_unl = bool(camp.get("is_unlimited"))
+                goal = 0 if is_unl else max(0, int(camp.get("goal_amount_toman") or 0))
                 collected = max(0, int(camp.get("collected_amount_toman") or 0))
                 reserved = max(0, int(camp.get("reserved_amount_toman") or 0))
-                if goal > 0 and (collected + reserved + amt) > goal:
+                if not is_unl and goal > 0 and (collected + reserved + amt) > goal:
                     updated = None
                 else:
                     db.campaigns.update_one({"id": campaign_id}, {"$inc": {inc_field: amt}})
@@ -649,71 +658,155 @@ async def submit_card_transfer_payment(
     }
 
 
-def admin_review_card_payment(
+def _revert_event_registration_payment(db: Database, reg_id: str) -> None:
+    """Revert a confirmed event registration back to pending_payment when its card payment is rejected."""
+    reg = db.event_registrations.find_one({"id": reg_id})
+    if not reg:
+        return
+    if reg.get("status") == "confirmed":
+        db.event_registrations.update_one(
+            {"id": reg_id, "status": "confirmed"},
+            {"$set": {"status": "pending_payment"}},
+        )
+        db.events.update_one({"id": reg["event_id"]}, {"$inc": {"registered_count": -1}})
+        db.events.update_one({"id": reg["event_id"], "registered_count": {"$lt": 0}}, {"$set": {"registered_count": 0}})
+
+
+def admin_edit_card_payment(
     db: Database,
     payment_id: str,
-    req: CardPaymentReviewRequest,
+    req: CardPaymentEditRequest,
+    admin: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """
+    Edit amount, status (paid / pending_review / failed), reference, or admin note
+    of a card-to-card payment and atomically synchronize the target campaign's
+    collected_amount_toman / reserved_amount_toman.
+    """
     payment = db.payments.find_one({"id": payment_id})
     if not payment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="تراکنش یافت نشد.")
-    if payment["status"] == "paid" and req.decision == "approve":
-        return _clean_doc(payment)
 
+    method = str(payment.get("payment_method") or payment.get("gateway") or "")
+    if method != "card_transfer":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ویرایش یا رد دستی فقط برای تراکنش‌های کارت به کارت مجاز است.",
+        )
+
+    old_status = str(payment.get("status") or "pending_review")
+    new_status = req.status or old_status
+    old_amount = int(payment.get("amount_toman") or 0)
+    new_amount = int(req.amount_toman) if req.amount_toman is not None else old_amount
+    if new_amount < 1000:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="مبلغ باید حداقل ۱٬۰۰۰ تومان باشد.")
+
+    purpose = str(payment.get("purpose") or "donation")
+    target_id = str(payment.get("target_id") or "")
+    was_reserved = bool(payment.get("campaign_reserved", False))
     now = utc_now().isoformat()
-    if req.decision == "approve":
-        # If this is a legacy unreserved donation payment, atomically claim capacity first.
-        needs_direct_claim = payment.get("purpose") == "donation" and not payment.get("campaign_reserved")
-        if needs_direct_claim:
-            _atomic_claim_campaign_capacity(db, payment["target_id"], int(payment["amount_toman"]), mode="credit")
 
-        prior = db.payments.find_one_and_update(
-            {"id": payment_id, "status": {"$ne": "paid"}},
-            {
-                "$set": {
-                    "status": "paid",
-                    "verification_mode": "admin_approved",
-                    "admin_note": req.admin_note.strip(),
-                    "ref_id": payment.get("ref_id") or f"ADM-{uuid.uuid4().hex[:8].upper()}",
-                    "campaign_reserved": False,
-                    "verified_at": now,
-                }
-            },
-            return_document=ReturnDocument.BEFORE,
+    # Determine campaign accounting state transitions for donations:
+    # Old bucket: "collected" if old_status == "paid", "reserved" if (old_status in ("pending_review", "pending") and was_reserved), else "none"
+    # New bucket: "collected" if new_status == "paid", "reserved" if new_status == "pending_review", else "none"
+    old_bucket = "collected" if old_status == "paid" else ("reserved" if old_status in ("pending_review", "pending") and was_reserved else "none")
+    new_bucket = "collected" if new_status == "paid" else ("reserved" if new_status == "pending_review" else "none")
+
+    new_campaign_reserved = new_bucket == "reserved" and purpose == "donation"
+
+    if purpose == "donation" and target_id:
+        if old_bucket == new_bucket:
+            if old_bucket in ("collected", "reserved") and new_amount != old_amount:
+                field = "collected_amount_toman" if old_bucket == "collected" else "reserved_amount_toman"
+                mode = "credit" if old_bucket == "collected" else "reserve"
+                delta = new_amount - old_amount
+                if delta > 0:
+                    _atomic_claim_campaign_capacity(db, target_id, delta, mode=mode)
+                else:
+                    _release_campaign_amount(db, target_id, -delta, field=field)
+        elif old_bucket == "collected" and new_bucket == "none":
+            # Paid -> Rejected: subtract old_amount from campaign collected_amount_toman
+            _release_campaign_amount(db, target_id, old_amount, field="collected_amount_toman")
+        elif old_bucket == "reserved" and new_bucket == "none":
+            # Pending review -> Rejected: release reserved amount
+            _release_campaign_amount(db, target_id, old_amount, field="reserved_amount_toman")
+        elif old_bucket == "none" and new_bucket in ("collected", "reserved"):
+            # Rejected/unreserved -> Paid or Pending review: atomically claim new_amount
+            mode = "credit" if new_bucket == "collected" else "reserve"
+            _atomic_claim_campaign_capacity(db, target_id, new_amount, mode=mode)
+        elif old_bucket == "reserved" and new_bucket == "collected":
+            # Pending review -> Paid (possibly with edited amount!)
+            if new_amount > old_amount:
+                # Claim extra delta first before promoting old reservation
+                _atomic_claim_campaign_capacity(db, target_id, new_amount - old_amount, mode="credit")
+                _promote_reserved_to_collected(db, target_id, old_amount)
+            else:
+                _promote_reserved_to_collected(db, target_id, new_amount)
+                if old_amount > new_amount:
+                    _release_campaign_amount(db, target_id, old_amount - new_amount, field="reserved_amount_toman")
+        elif old_bucket == "collected" and new_bucket == "reserved":
+            # Paid -> Pending review
+            if new_amount > old_amount:
+                _atomic_claim_campaign_capacity(db, target_id, new_amount - old_amount, mode="reserve")
+            _release_campaign_amount(db, target_id, old_amount, field="collected_amount_toman")
+            credit_res = min(old_amount, new_amount)
+            if credit_res > 0:
+                with _get_campaign_lock(target_id):
+                    db.campaigns.update_one({"id": target_id}, {"$inc": {"reserved_amount_toman": credit_res}})
+
+    # Handle event registration sync if purpose == event
+    if purpose == "event" and target_id:
+        if old_status != "paid" and new_status == "paid":
+            _confirm_event_registration(db, target_id)
+        elif old_status == "paid" and new_status == "failed":
+            _revert_event_registration_payment(db, target_id)
+
+    update_fields: Dict[str, Any] = {
+        "status": new_status,
+        "amount_toman": new_amount,
+        "campaign_reserved": new_campaign_reserved,
+        "updated_at": now,
+    }
+    if req.admin_note is not None:
+        update_fields["admin_note"] = req.admin_note.strip()
+    if req.ref_id is not None:
+        update_fields["ref_id"] = req.ref_id.strip() or payment.get("ref_id")
+    if new_amount != old_amount and "original_amount_toman" not in payment:
+        update_fields["original_amount_toman"] = old_amount
+    if admin:
+        update_fields["edited_by_admin"] = admin.get("username", "")
+
+    if new_status == "paid":
+        update_fields["verification_mode"] = "admin_approved" if old_status != "paid" else (
+            "admin_edited" if new_amount != old_amount else payment.get("verification_mode", "admin_approved")
         )
-        if not prior:
-            if needs_direct_claim:
-                _release_campaign_amount(
-                    db, payment["target_id"], int(payment["amount_toman"]), field="collected_amount_toman"
-                )
-        else:
-            if prior.get("purpose") == "donation" and prior.get("campaign_reserved"):
-                _promote_reserved_to_collected(db, prior["target_id"], int(prior["amount_toman"]))
-            elif prior.get("purpose") == "event":
-                _confirm_event_registration(db, prior["target_id"])
+        update_fields["ref_id"] = update_fields.get("ref_id") or payment.get("ref_id") or f"ADM-{uuid.uuid4().hex[:8].upper()}"
+        update_fields["verified_at"] = payment.get("verified_at") or now
+    elif new_status == "failed":
+        update_fields["verification_mode"] = "admin_rejected"
+        update_fields["verified_at"] = now
     else:
-        prior = db.payments.find_one_and_update(
-            {"id": payment_id, "status": {"$nin": ["failed", "paid"]}},
-            {
-                "$set": {
-                    "status": "failed",
-                    "verification_mode": "admin_rejected",
-                    "admin_note": req.admin_note.strip(),
-                    "campaign_reserved": False,
-                    "verified_at": now,
-                }
-            },
-            return_document=ReturnDocument.BEFORE,
-        )
-        if prior and prior.get("purpose") == "donation" and prior.get("campaign_reserved"):
-            _release_campaign_amount(
-                db, prior["target_id"], int(prior["amount_toman"]), field="reserved_amount_toman"
-            )
+        update_fields["verification_mode"] = "manual_review_required"
 
+    db.payments.update_one({"id": payment_id}, {"$set": update_fields})
     updated = db.payments.find_one({"id": payment_id})
     assert updated is not None
     return _clean_doc(updated)
 
+
+def admin_review_card_payment(
+    db: Database,
+    payment_id: str,
+    req: CardPaymentReviewRequest,
+    admin: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    target_status: Literal["paid", "failed"] = "paid" if req.decision == "approve" else "failed"
+    return admin_edit_card_payment(
+        db=db,
+        payment_id=payment_id,
+        req=CardPaymentEditRequest(status=target_status, admin_note=req.admin_note),
+        admin=admin,
+    )
 
 def record_cash_payment(
     db: Database,

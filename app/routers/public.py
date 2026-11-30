@@ -14,7 +14,7 @@ from app.schemas.community import ProgramEnrollRequest
 from app.schemas.events import EventRegistrationRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
-from app.services import event_service, payment_service, quran_service, report_service, resolve_actor
+from app.services import category_service, event_service, payment_service, quran_service, report_service, resolve_actor
 from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
@@ -96,6 +96,14 @@ def _build_header_highlights(db: Database, settings: Dict[str, Any]) -> List[Dic
     return highlights
 
 
+@router.get("/categories")
+def list_public_categories(
+    scope: Optional[str] = Query(default=None),
+    db: Database = Depends(get_db),
+):
+    return category_service.list_all_categories(db, scope=scope)
+
+
 @router.get("/settings")
 def public_settings(db: Database = Depends(get_db)):
     settings = get_site_settings(db, public_only=True)
@@ -117,13 +125,12 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(8)
         )
     )
-    events = _clean_list(
-        list(
-            db.events.find({"status": "published"})
-            .sort([("is_featured", -1), ("created_at", -1)])
-            .limit(8)
-        )
-    )
+    events = [
+        event_service.enrich_event_status(e)
+        for e in db.events.find({"status": "published"})
+        .sort([("is_featured", -1), ("created_at", -1)])
+        .limit(8)
+    ]
     payment_service.release_expired_gateway_reservations(db)
     campaigns = [
         payment_service.enrich_campaign_capacity(c)
@@ -417,9 +424,10 @@ def list_public_events(
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
-    items = _clean_list(
-        list(db.events.find(query).sort([("is_featured", -1), ("created_at", -1)]).limit(limit))
-    )
+    items = [
+        event_service.enrich_event_status(e)
+        for e in db.events.find(query).sort([("is_featured", -1), ("created_at", -1)]).limit(limit)
+    ]
     return {"items": items}
 
 
@@ -430,8 +438,7 @@ def get_public_event(slug_or_id: str, db: Database = Depends(get_db)):
     )
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
-    event.pop("_id", None)
-    return event
+    return event_service.enrich_event_status(event)
 
 
 @router.post("/events/{slug_or_id}/register")

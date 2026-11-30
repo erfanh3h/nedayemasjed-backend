@@ -10,11 +10,29 @@ from app.schemas.common import new_id, slugify_text
 from app.schemas.events import EventCreate, EventRegistrationRequest, EventUpdate
 from app.services import resolve_actor
 from app.services.settings_service import get_site_settings
+from app.utils.jalali import parse_deadline_to_utc
 
 
 def _clean_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(doc)
     out.pop("_id", None)
+    return out
+
+
+def is_registration_deadline_passed(event: Dict[str, Any], now: Optional[Any] = None) -> bool:
+    deadline_raw = event.get("registration_deadline")
+    if not deadline_raw or not str(deadline_raw).strip():
+        return False
+    deadline_utc = parse_deadline_to_utc(deadline_raw)
+    if deadline_utc is None:
+        return False
+    current = now if now is not None else utc_now()
+    return current > deadline_utc
+
+
+def enrich_event_status(doc: Dict[str, Any]) -> Dict[str, Any]:
+    out = _clean_doc(doc)
+    out["is_registration_expired"] = is_registration_deadline_passed(out)
     return out
 
 
@@ -71,6 +89,12 @@ def register_for_event(
 
     if event.get("status") != "published":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="ثبت‌نام برای این رویداد فعال نیست.")
+
+    if is_registration_deadline_passed(event):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="مهلت ثبت‌نام این رویداد به پایان رسیده است.",
+        )
 
     capacity = int(event.get("capacity", 0) or 0)
     if capacity > 0 and int(event.get("registered_count", 0)) >= capacity:

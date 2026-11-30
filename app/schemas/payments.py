@@ -13,6 +13,7 @@ class CampaignCreate(BaseModel):
     category: str = Field(default="کمک مومنانه و خیریه", min_length=1, max_length=60)
     cover_image_url: str = ""
     goal_amount_toman: int = Field(default=0, ge=0)
+    is_unlimited: bool = False
     preset_amounts: List[int] = Field(default_factory=lambda: [50000, 100000, 200000, 500000])
     allow_guest: bool = True
     is_active: bool = True
@@ -27,6 +28,7 @@ class CampaignUpdate(BaseModel):
     category: Optional[str] = Field(default=None, min_length=1, max_length=60)
     cover_image_url: Optional[str] = None
     goal_amount_toman: Optional[int] = Field(default=None, ge=0)
+    is_unlimited: Optional[bool] = None
     preset_amounts: Optional[List[int]] = None
     allow_guest: Optional[bool] = None
     is_active: Optional[bool] = None
@@ -61,6 +63,15 @@ class PaymentVerifyRequest(BaseModel):
 class CardPaymentReviewRequest(BaseModel):
     decision: Literal["approve", "reject"]
     admin_note: str = Field(default="", max_length=500)
+
+
+class CardPaymentEditRequest(BaseModel):
+    """Edit amount, status (approve/reject), reference, or note of a card-to-card payment."""
+
+    amount_toman: Optional[int] = Field(default=None, ge=1000, le=500000000)
+    status: Optional[Literal["paid", "pending_review", "failed"]] = None
+    admin_note: Optional[str] = Field(default=None, max_length=500)
+    ref_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class CashPaymentCreateRequest(BaseModel):

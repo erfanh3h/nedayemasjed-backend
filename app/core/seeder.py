@@ -250,6 +250,30 @@ def seed_initial_data(db: Database) -> None:
         ]
         db.campaigns.insert_many(starter_campaigns)
 
+    # Ensure at least one unlimited نذور و هدایا campaign exists
+    if not db.campaigns.find_one({"$or": [{"is_unlimited": True}, {"slug": "general-free-offerings"}]}):
+        db.campaigns.insert_one(
+            {
+                "id": new_id("cmp"),
+                "title": "نذور و هدایای آزاد مسجد",
+                "slug": "general-free-offerings",
+                "description": "پرداخت نذورات، صدقات و هدایای مردمی بدون سقف مبلغ برای هزینه‌های جاری، فرهنگی و نگهداری مسجد امام سجاد علیه السلام.",
+                "category": "نذور و هدایای آزاد",
+                "cover_image_url": "",
+                "goal_amount_toman": 0,
+                "is_unlimited": True,
+                "collected_amount_toman": 0,
+                "reserved_amount_toman": 0,
+                "preset_amounts": [50000, 100000, 200000, 500000, 1000000],
+                "allow_guest": True,
+                "is_active": True,
+                "is_featured": True,
+                "show_in_header": False,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+
     # 6. Migrate legacy English starter campaign categories if present
     db.campaigns.update_many({"category": "charity"}, {"$set": {"category": "کمک مومنانه و خیریه"}})
     db.campaigns.update_many({"category": "construction"}, {"$set": {"category": "عمران و تجهیز مسجد"}})

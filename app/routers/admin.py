@@ -3,7 +3,7 @@
 import csv
 import io
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -40,6 +40,7 @@ from app.schemas.media import MediaUpdateRequest
 from app.schemas.payments import (
     CampaignCreate,
     CampaignUpdate,
+    CardPaymentEditRequest,
     CardPaymentReviewRequest,
     CashPaymentCreateRequest,
 )
@@ -228,7 +229,7 @@ def list_admin_events(
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
-    items = _clean_docs(list(db.events.find(query).sort("created_at", -1)))
+    items = [event_service.enrich_event_status(e) for e in _clean_docs(list(db.events.find(query).sort("created_at", -1)))]
     return {"items": items}
 
 
@@ -352,7 +353,7 @@ def update_registration_status(
 
 @router.get("/campaigns")
 def list_admin_campaigns(
-    admin: Dict[str, Any] = Depends(require_any_permission("campaigns.manage", "payments.view")),
+    admin: Dict[str, Any] = Depends(require_any_permission("campaigns.manage", "payments.view", "payments.cash")),
     db: Database = Depends(get_db),
 ):
     payment_service.release_expired_gateway_reservations(db)
@@ -373,6 +374,11 @@ def create_campaign(
     base_slug = req.slug.strip() if req.slug else slugify_text(req.title, "campaign")
     slug = _unique_slug(db, "campaigns", base_slug)
     doc = req.model_dump()
+    if doc.get("is_unlimited") or int(doc.get("goal_amount_toman") or 0) <= 0:
+        doc["is_unlimited"] = True
+        doc["goal_amount_toman"] = 0
+    else:
+        doc["is_unlimited"] = False
     doc["id"] = new_id("cmp")
     doc["slug"] = slug
     doc["collected_amount_toman"] = 0
@@ -380,9 +386,8 @@ def create_campaign(
     doc["created_at"] = now
     doc["updated_at"] = now
     db.campaigns.insert_one(doc)
-    doc.pop("_id", None)
-    record_audit_log(db, admin, "create_campaign", "campaign", doc["id"], {"title": doc["title"]})
-    return doc
+    record_audit_log(db, admin, "create_campaign", "campaign", doc["id"], {"title": doc["title"], "is_unlimited": doc["is_unlimited"]})
+    return payment_service.enrich_campaign_capacity(doc)
 
 
 @router.put("/campaigns/{campaign_id}")
@@ -396,15 +401,18 @@ def update_campaign(
     if not camp:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="پویش یافت نشد.")
     updates = req.model_dump(exclude_unset=True)
+    if updates.get("is_unlimited") is True:
+        updates["goal_amount_toman"] = 0
+    elif "goal_amount_toman" in updates and updates.get("is_unlimited") is None:
+        updates["is_unlimited"] = int(updates["goal_amount_toman"] or 0) <= 0
     if "slug" in updates and updates["slug"]:
         updates["slug"] = _unique_slug(db, "campaigns", updates["slug"].strip(), exclude_id=campaign_id)
     updates["updated_at"] = utc_now().isoformat()
     db.campaigns.update_one({"id": campaign_id}, {"$set": updates})
     updated = db.campaigns.find_one({"id": campaign_id})
     assert updated is not None
-    updated.pop("_id", None)
     record_audit_log(db, admin, "update_campaign", "campaign", campaign_id)
-    return updated
+    return payment_service.enrich_campaign_capacity(updated)
 
 
 @router.delete("/campaigns/{campaign_id}")
@@ -472,18 +480,41 @@ def get_admin_transparency_preview(
 def review_card_payment(
     payment_id: str,
     req: CardPaymentReviewRequest,
-    admin: Dict[str, Any] = Depends(require_permission("payments.view")),
+    admin: Dict[str, Any] = Depends(require_any_permission("payments.review", "payments.view")),
     db: Database = Depends(get_db),
 ):
-    updated = payment_service.admin_review_card_payment(db, payment_id, req)
+    updated = payment_service.admin_review_card_payment(db, payment_id, req, admin=admin)
     record_audit_log(db, admin, "review_card_payment", "payment", payment_id, {"decision": req.decision})
+    return updated
+
+
+@router.patch("/payments/{payment_id}/card-edit")
+def edit_card_payment(
+    payment_id: str,
+    req: CardPaymentEditRequest,
+    admin: Dict[str, Any] = Depends(require_any_permission("payments.review", "payments.view")),
+    db: Database = Depends(get_db),
+):
+    updated = payment_service.admin_edit_card_payment(db, payment_id, req, admin=admin)
+    record_audit_log(
+        db,
+        admin,
+        "edit_card_payment",
+        "payment",
+        payment_id,
+        {
+            "amount_toman": updated.get("amount_toman"),
+            "status": updated.get("status"),
+            "admin_note": updated.get("admin_note", ""),
+        },
+    )
     return updated
 
 
 @router.post("/payments/cash", status_code=status.HTTP_201_CREATED)
 def record_cash_payment_route(
     req: CashPaymentCreateRequest,
-    admin: Dict[str, Any] = Depends(require_permission("payments.view")),
+    admin: Dict[str, Any] = Depends(require_any_permission("payments.cash", "payments.view")),
     db: Database = Depends(get_db),
 ):
     payment = payment_service.record_cash_payment(db, req, admin)
@@ -883,7 +914,7 @@ def delete_admin_faq(
 
 @router.get("/figures")
 def list_admin_figures(
-    admin: Dict[str, Any] = Depends(require_permission("submissions.manage")),
+    admin: Dict[str, Any] = Depends(require_any_permission("figures.manage", "submissions.manage")),
     db: Database = Depends(get_db),
 ):
     items = _clean_docs(list(db.mosque_figures.find({}).sort("order", 1)))
@@ -1339,7 +1370,7 @@ def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
-    admin: Dict[str, Any] = Depends(require_permission("system.backup")),
+    admin: Dict[str, Any] = Depends(require_any_permission("audit.view", "system.backup")),
     db: Database = Depends(get_db),
 ):
     query: Dict[str, Any] = {}
@@ -1463,3 +1494,60 @@ def delete_saved_backup(
     backup_service.delete_server_backup(filename)
     record_audit_log(db, admin, "delete_backup_snapshot", "system", filename)
     return {"deleted": True}
+
+
+# ----------------- Dynamic Categories (News, Events, Charity) -----------------
+
+
+@router.get("/categories")
+def list_admin_categories(
+    scope: Optional[str] = Query(default=None),
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    return category_service.list_all_categories(db, scope=scope)
+
+
+@router.post("/categories", status_code=status.HTTP_201_CREATED)
+def create_admin_category(
+    req: CategoryCreateRequest,
+    admin: Dict[str, Any] = Depends(
+        require_any_permission(
+            "categories.manage",
+            "posts.manage",
+            "events.manage",
+            "campaigns.manage",
+            "settings.manage",
+        )
+    ),
+    db: Database = Depends(get_db),
+):
+    scope_perm = {"news": "posts.manage", "events": "events.manage", "charity": "campaigns.manage"}[req.scope]
+    perms = admin.get("permissions") or []
+    if "*" not in perms and "categories.manage" not in perms and "settings.manage" not in perms and scope_perm not in perms:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="شما دسترسی ایجاد دسته‌بندی برای این بخش را ندارید.",
+        )
+    created = category_service.create_category(db, scope=req.scope, label=req.label, key=req.key)
+    record_audit_log(db, admin, "create_category", "category", created["id"], {"scope": req.scope, "label": req.label})
+    return created
+
+
+@router.delete("/categories/{category_id}")
+def delete_admin_category(
+    category_id: str,
+    admin: Dict[str, Any] = Depends(
+        require_any_permission(
+            "categories.manage",
+            "posts.manage",
+            "events.manage",
+            "campaigns.manage",
+            "settings.manage",
+        )
+    ),
+    db: Database = Depends(get_db),
+):
+    res = category_service.delete_category(db, category_id)
+    record_audit_log(db, admin, "delete_category", "category", category_id)
+    return res

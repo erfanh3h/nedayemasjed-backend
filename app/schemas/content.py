@@ -15,18 +15,7 @@ class PostAttachment(BaseModel):
     caption: str = Field(default="", max_length=300)
 
 
-PostCategoryType = Literal[
-    "news",
-    "announcement",
-    "speech",
-    "cultural",
-    "eitaa",
-    "quran",
-    "youth",
-    "basij",
-    "charity",
-    "report",
-]
+PostCategoryType = str
 
 
 class PostCreate(BaseModel):
@@ -34,7 +23,7 @@ class PostCreate(BaseModel):
     slug: Optional[str] = Field(default=None, max_length=220)
     summary: str = Field(default="", max_length=500)
     content: str = Field(..., min_length=1)
-    category: PostCategoryType = "news"
+    category: str = Field(default="news", min_length=1, max_length=60)
     cover_image_url: str = ""
     attachments: List[PostAttachment] = Field(default_factory=list)
     tags: List[str] = Field(default_factory=list)
@@ -49,7 +38,7 @@ class PostUpdate(BaseModel):
     slug: Optional[str] = Field(default=None, max_length=220)
     summary: Optional[str] = Field(default=None, max_length=500)
     content: Optional[str] = None
-    category: Optional[PostCategoryType] = None
+    category: Optional[str] = Field(default=None, min_length=1, max_length=60)
     cover_image_url: Optional[str] = None
     attachments: Optional[List[PostAttachment]] = None
     tags: Optional[List[str]] = None

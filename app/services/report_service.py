@@ -539,16 +539,21 @@ def build_public_transparency_report(
     campaigns: List[Dict[str, Any]] = []
     total_goal = 0
     total_collected = 0
+    capped_collected = 0
     active_campaigns_count = 0
     for c in campaigns_raw:
-        goal = int(c.get("goal_amount_toman", 0) or 0)
+        raw_goal = int(c.get("goal_amount_toman", 0) or 0)
+        is_unlimited = bool(c.get("is_unlimited")) or raw_goal <= 0
+        goal = 0 if is_unlimited else raw_goal
         collected = int(c.get("collected_amount_toman", 0) or 0)
         is_act = bool(c.get("is_active", True))
         if is_act:
             active_campaigns_count += 1
         total_goal += goal
         total_collected += collected
-        pct = round((collected / goal) * 100, 1) if goal > 0 else 0.0
+        if not is_unlimited and goal > 0:
+            capped_collected += min(collected, goal)
+        pct = round((collected / goal) * 100, 1) if (not is_unlimited and goal > 0) else 0.0
         campaigns.append(
             {
                 "id": c.get("id", ""),
@@ -556,6 +561,7 @@ def build_public_transparency_report(
                 "title": c.get("title", ""),
                 "category": c.get("category", "امور عمومی"),
                 "goal_amount_toman": goal,
+                "is_unlimited": is_unlimited,
                 "collected_amount_toman": collected,
                 "progress_percent": min(pct, 100.0),
                 "contributions_count": contrib_count_by_target.get(c.get("id", ""), 0),
@@ -563,7 +569,7 @@ def build_public_transparency_report(
             }
         )
 
-    overall_goal_percent = min(round((total_collected / total_goal) * 100, 1), 100.0) if total_goal > 0 else 0.0
+    overall_goal_percent = min(round((capped_collected / total_goal) * 100, 1), 100.0) if total_goal > 0 else 0.0
 
     cat_map: Dict[str, Dict[str, int]] = defaultdict(lambda: {"amount_toman": 0, "goal_toman": 0, "campaigns_count": 0})
     for c in campaigns:
