@@ -355,7 +355,11 @@ def list_admin_campaigns(
     admin: Dict[str, Any] = Depends(require_permission("campaigns.manage")),
     db: Database = Depends(get_db),
 ):
-    items = _clean_docs(list(db.campaigns.find({}).sort("created_at", -1)))
+    payment_service.release_expired_gateway_reservations(db)
+    items = [
+        payment_service.enrich_campaign_capacity(c)
+        for c in db.campaigns.find({}).sort("created_at", -1)
+    ]
     return {"items": items}
 
 
@@ -372,6 +376,7 @@ def create_campaign(
     doc["id"] = new_id("cmp")
     doc["slug"] = slug
     doc["collected_amount_toman"] = 0
+    doc["reserved_amount_toman"] = 0
     doc["created_at"] = now
     doc["updated_at"] = now
     db.campaigns.insert_one(doc)

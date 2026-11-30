@@ -14,7 +14,7 @@ from app.schemas.community import ProgramEnrollRequest
 from app.schemas.events import EventRegistrationRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
-from app.services import event_service, quran_service, report_service, resolve_actor
+from app.services import event_service, payment_service, quran_service, report_service, resolve_actor
 from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
@@ -124,13 +124,13 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(8)
         )
     )
-    campaigns = _clean_list(
-        list(
-            db.campaigns.find({"is_active": True})
-            .sort([("is_featured", -1), ("created_at", -1)])
-            .limit(6)
-        )
-    )
+    payment_service.release_expired_gateway_reservations(db)
+    campaigns = [
+        payment_service.enrich_campaign_capacity(c)
+        for c in db.campaigns.find({"is_active": True})
+        .sort([("is_featured", -1), ("created_at", -1)])
+        .limit(6)
+    ]
     media = _clean_list(
         list(
             db.media_files.find({"is_public_gallery": True})
@@ -446,12 +446,14 @@ def register_event(
 
 @router.get("/campaigns")
 def list_public_campaigns(category: Optional[str] = None, db: Database = Depends(get_db)):
+    payment_service.release_expired_gateway_reservations(db)
     query: Dict[str, Any] = {"is_active": True}
     if category:
         query["category"] = category
-    items = _clean_list(
-        list(db.campaigns.find(query).sort([("is_featured", -1), ("created_at", -1)]))
-    )
+    items = [
+        payment_service.enrich_campaign_capacity(c)
+        for c in db.campaigns.find(query).sort([("is_featured", -1), ("created_at", -1)])
+    ]
     return {"items": items}
 
 
