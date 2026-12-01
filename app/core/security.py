@@ -31,9 +31,21 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-def create_access_token(subject: str, actor_type: str, role: str = "member", extra: Optional[Dict[str, Any]] = None) -> str:
+def create_access_token(
+    subject: str,
+    actor_type: str,
+    role: str = "member",
+    extra: Optional[Dict[str, Any]] = None,
+    expires_minutes: Optional[int] = None,
+) -> str:
     settings = get_settings()
-    expire = utc_now() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    if expires_minutes is None:
+        expires_minutes = (
+            settings.ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES
+            if actor_type == "admin"
+            else settings.USER_ACCESS_TOKEN_EXPIRE_MINUTES
+        )
+    expire = utc_now() + timedelta(minutes=expires_minutes)
     payload: Dict[str, Any] = {
         "sub": subject,
         "actor_type": actor_type,

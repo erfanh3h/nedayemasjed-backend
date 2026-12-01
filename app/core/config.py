@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "nedayemasjed-dev-secret-key-please-change-in-prod-32chars"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    USER_ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200  # 30 days (1 month)
+    ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours (1 day)
     REFRESH_TOKEN_EXPIRE_DAYS: int = 14
 
     DEFAULT_ADMIN_USER: str = "admin"
