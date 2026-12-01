@@ -235,7 +235,10 @@ def list_admin_events(
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
-    items = [event_service.enrich_event_status(e) for e in _clean_docs(list(db.events.find(query).sort("created_at", -1)))]
+    items = [
+        event_service.enrich_event_status(e, db=db, include_hidden_results=True)
+        for e in _clean_docs(list(db.events.find(query).sort("created_at", -1)))
+    ]
     return {"items": items}
 
 
@@ -272,8 +275,59 @@ def delete_event(
     if res.deleted_count == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
     db.event_registrations.delete_many({"event_id": event_id})
+    db.event_poll_votes.delete_many({"event_id": event_id})
     record_audit_log(db, admin, "delete_event", "event", event_id)
     return {"deleted": True}
+
+
+@router.get("/events/{event_id}/poll-votes")
+def list_event_poll_votes(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(
+        require_any_permission("events.manage", "registrations.manage", "youth.manage", "basij.manage")
+    ),
+    db: Database = Depends(get_db),
+):
+    event = db.events.find_one({"id": event_id})
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
+    enriched = event_service.enrich_event_status(event, db=db, include_hidden_results=True)
+    items = _clean_docs(list(db.event_poll_votes.find({"event_id": event_id}).sort("created_at", -1)))
+    return {"event": enriched, "items": items}
+
+
+@router.get("/events/{event_id}/poll-votes.csv")
+def export_event_poll_votes_csv(
+    event_id: str,
+    admin: Dict[str, Any] = Depends(
+        require_any_permission("events.manage", "registrations.manage", "youth.manage", "basij.manage")
+    ),
+    db: Database = Depends(get_db),
+):
+    event = db.events.find_one({"id": event_id})
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
+    opt_map = {o["id"]: o["text"] for o in event.get("poll_options", [])}
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    writer.writerow(["نام", "موبایل", "نوع شرکت‌کننده", "گزینه‌های انتخاب‌شده", "تاریخ"])
+    for v in db.event_poll_votes.find({"event_id": event_id}).sort("created_at", -1):
+        chosen = "، ".join([opt_map.get(oid, oid) for oid in v.get("option_ids", [])])
+        writer.writerow(
+            [
+                v.get("voter_name", "مهمان"),
+                v.get("voter_mobile", ""),
+                "عضو" if v.get("actor_type") == "user" else "مهمان",
+                chosen,
+                v.get("created_at", ""),
+            ]
+        )
+    return Response(
+        content=output.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="poll-votes-{event_id}.csv"'},
+    )
 
 
 @router.get("/events/{event_id}/registrations")

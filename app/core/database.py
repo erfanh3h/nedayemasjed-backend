@@ -48,6 +48,8 @@ class MongoManager:
         db.events.create_index([("status", ASCENDING), ("start_at", ASCENDING)])
         db.event_registrations.create_index([("tracking_code", ASCENDING)], unique=True)
         db.event_registrations.create_index([("event_id", ASCENDING), ("created_at", DESCENDING)])
+        db.event_poll_votes.create_index([("event_id", ASCENDING), ("voter_key", ASCENDING)], unique=True)
+        db.event_poll_votes.create_index([("event_id", ASCENDING), ("created_at", DESCENDING)])
         db.campaigns.create_index([("slug", ASCENDING)], unique=True)
         db.payments.create_index([("authority", ASCENDING)], unique=True)
         db.payments.create_index([("tracking_code", ASCENDING)], unique=True)

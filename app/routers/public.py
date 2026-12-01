@@ -11,7 +11,7 @@ from app.core.database import get_db
 from app.core.security import get_optional_user, utc_now
 from app.schemas.common import new_id
 from app.schemas.community import ProgramEnrollRequest
-from app.schemas.events import EventRegistrationRequest
+from app.schemas.events import EventRegistrationRequest, PollVoteRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
 from app.services import category_service, event_service, payment_service, quran_service, report_service, resolve_actor
@@ -126,7 +126,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
         )
     )
     events = [
-        event_service.enrich_event_status(e)
+        event_service.enrich_event_status(e, db=db)
         for e in db.events.find({"status": "published"})
         .sort([("is_featured", -1), ("created_at", -1)])
         .limit(8)
@@ -410,6 +410,7 @@ def get_public_post(slug_or_id: str, request: Request, db: Database = Depends(ge
 @router.get("/events")
 def list_public_events(
     category: Optional[str] = None,
+    event_type: Optional[str] = None,
     requires_auth: Optional[bool] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -419,26 +420,45 @@ def list_public_events(
     query: Dict[str, Any] = {"status": {"$in": ["published", "closed"]}}
     if category:
         query["category"] = category
+    if event_type == "registration":
+        query["$or"] = [{"event_type": "registration"}, {"event_type": {"$exists": False}}]
+    elif event_type:
+        query["event_type"] = event_type
     if requires_auth is not None:
         query["requires_auth"] = requires_auth
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
         query["created_at"] = date_cond
     items = [
-        event_service.enrich_event_status(e)
+        event_service.enrich_event_status(e, db=db)
         for e in db.events.find(query).sort([("is_featured", -1), ("created_at", -1)]).limit(limit)
     ]
     return {"items": items}
 
 
 @router.get("/events/{slug_or_id}")
-def get_public_event(slug_or_id: str, db: Database = Depends(get_db)):
+def get_public_event(
+    slug_or_id: str,
+    request: Request,
+    voter_token: Optional[str] = None,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    db: Database = Depends(get_db),
+):
     event = db.events.find_one(
         {"status": {"$in": ["published", "closed"]}, "$or": [{"slug": slug_or_id}, {"id": slug_or_id}]}
     )
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رویداد یافت نشد.")
-    return event_service.enrich_event_status(event)
+    ip = request.client.host if request.client else "unknown"
+    ua = request.headers.get("user-agent", "")
+    guest_fp = event_service.build_guest_fingerprint(ip, ua)
+    return event_service.enrich_event_status(
+        event,
+        db=db,
+        user=user,
+        voter_token=voter_token,
+        guest_fingerprint=guest_fp,
+    )
 
 
 @router.post("/events/{slug_or_id}/register")
@@ -449,6 +469,20 @@ def register_event(
     db: Database = Depends(get_db),
 ):
     return event_service.register_for_event(db, slug_or_id, req, user)
+
+
+@router.post("/events/{slug_or_id}/vote")
+def vote_event_poll(
+    slug_or_id: str,
+    req: PollVoteRequest,
+    request: Request,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_user),
+    db: Database = Depends(get_db),
+):
+    ip = request.client.host if request.client else "unknown"
+    ua = request.headers.get("user-agent", "")
+    guest_fp = event_service.build_guest_fingerprint(ip, ua)
+    return event_service.vote_poll(db, slug_or_id, req, user, guest_fingerprint=guest_fp)
 
 
 @router.get("/campaigns")

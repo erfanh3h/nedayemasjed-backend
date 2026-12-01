@@ -15,17 +15,23 @@ class CustomFieldSchema(BaseModel):
     placeholder: str = ""
 
 
+class PollOptionSchema(BaseModel):
+    id: Optional[str] = Field(default=None, max_length=60)
+    text: str = Field(..., min_length=1, max_length=200)
+
+
 EventCategoryType = str
 
 
 class EventCreate(BaseModel):
-    title: str = Field(..., min_length=2, max_length=200)
+    title: str = Field(default="", max_length=200)
     slug: Optional[str] = Field(default=None, max_length=220)
     summary: str = Field(default="", max_length=400)
     description: str = Field(default="")
+    event_type: Literal["registration", "poll"] = "registration"
     category: str = Field(default="ceremony", min_length=1, max_length=60)
-    location: str = Field(default="صحن اصلی مسجد", max_length=200)
-    start_at: str = Field(..., min_length=4, max_length=60)
+    location: str = Field(default="", max_length=200)
+    start_at: str = Field(default="", max_length=60)
     end_at: str = Field(default="", max_length=60)
     registration_deadline: str = Field(default="", max_length=80)
     capacity: int = Field(default=0, ge=0)  # 0 = unlimited
@@ -35,16 +41,21 @@ class EventCreate(BaseModel):
     action_label: str = Field(default="ثبت‌نام در رویداد", max_length=80)
     cover_image_url: str = ""
     custom_fields: List[CustomFieldSchema] = Field(default_factory=list)
+    poll_question: str = Field(default="", max_length=400)
+    poll_options: List[PollOptionSchema] = Field(default_factory=list)
+    poll_allow_multiple: bool = False
+    poll_show_results: bool = True
     status: Literal["published", "draft", "closed"] = "published"
     is_featured: bool = False
     show_in_header: bool = False
 
 
 class EventUpdate(BaseModel):
-    title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    title: Optional[str] = Field(default=None, max_length=200)
     slug: Optional[str] = None
     summary: Optional[str] = None
     description: Optional[str] = None
+    event_type: Optional[Literal["registration", "poll"]] = None
     category: Optional[str] = Field(default=None, min_length=1, max_length=60)
     location: Optional[str] = None
     start_at: Optional[str] = None
@@ -57,9 +68,18 @@ class EventUpdate(BaseModel):
     action_label: Optional[str] = None
     cover_image_url: Optional[str] = None
     custom_fields: Optional[List[CustomFieldSchema]] = None
+    poll_question: Optional[str] = Field(default=None, max_length=400)
+    poll_options: Optional[List[PollOptionSchema]] = None
+    poll_allow_multiple: Optional[bool] = None
+    poll_show_results: Optional[bool] = None
     status: Optional[Literal["published", "draft", "closed"]] = None
     is_featured: Optional[bool] = None
     show_in_header: Optional[bool] = None
+
+
+class PollVoteRequest(BaseModel):
+    option_ids: List[str] = Field(..., min_length=1)
+    voter_token: Optional[str] = Field(default=None, max_length=120)
 
 
 class EventRegistrationRequest(BaseModel):
