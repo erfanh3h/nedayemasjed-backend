@@ -318,6 +318,20 @@ def get_quran_surah(
     return quran_service.get_surah_with_translation(db, surah_number, selected_ed, reciter or "ar.alafasy")
 
 
+@router.get("/quran/page/{page_number}")
+def get_quran_page(
+    page_number: int,
+    edition: Optional[str] = None,
+    reciter: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
+    if page_number < 1 or page_number > 604:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره صفحه باید بین ۱ تا ۶۰۴ باشد.")
+    settings = get_site_settings(db, public_only=True)
+    selected_ed = edition or settings.get("features", {}).get("quran_translation", "fa.makarem")
+    return quran_service.get_page_with_translation(db, page_number, selected_ed, reciter or "ar.alafasy")
+
+
 @router.get("/hadiths")
 def list_public_hadiths(db: Database = Depends(get_db)):
     items = _clean_list(list(db.hadiths.find({"is_active": True}).sort("created_at", -1)))

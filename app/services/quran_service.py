@@ -111,6 +111,12 @@ ALLOWED_RECITERS = {
 }
 
 
+def _normalize_audio_url(url: str) -> str:
+    if url and "/audio/128/" in url:
+        return url.replace("/audio/128/", "/audio/64/")
+    return url or ""
+
+
 def get_surah_with_translation(
     db: Database,
     surah_number: int,
@@ -118,7 +124,7 @@ def get_surah_with_translation(
     reciter: str = "ar.alafasy",
 ) -> Dict[str, Any]:
     selected_reciter = reciter if reciter in ALLOWED_RECITERS else "ar.alafasy"
-    cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}"
+    cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}_64"
     cached = db.quran_cache.find_one({"key": cache_key})
     if cached and cached.get("data"):
         return cached["data"]
@@ -136,7 +142,7 @@ def get_surah_with_translation(
                     ayahs = []
                     for i, ay in enumerate(ar_ed.get("ayahs", [])):
                         fa_text = fa_ed["ayahs"][i]["text"] if i < len(fa_ed.get("ayahs", [])) else ""
-                        aud_url = (
+                        aud_url = _normalize_audio_url(
                             aud_ed["ayahs"][i].get("audio", "")
                             if aud_ed and i < len(aud_ed.get("ayahs", []))
                             else ""
@@ -167,3 +173,83 @@ def get_surah_with_translation(
 
     fallback = OFFLINE_SURAH_CONTENT.get(surah_number) or OFFLINE_SURAH_CONTENT[1]
     return {**fallback, "translationEdition": translation_edition}
+
+
+def get_page_with_translation(
+    db: Database,
+    page_number: int,
+    translation_edition: str = "fa.makarem",
+    reciter: str = "ar.alafasy",
+) -> Dict[str, Any]:
+    selected_reciter = reciter if reciter in ALLOWED_RECITERS else "ar.alafasy"
+    cache_key = f"page_{page_number}_{translation_edition}_{selected_reciter}_64"
+    cached = db.quran_cache.find_one({"key": cache_key})
+    if cached and cached.get("data"):
+        return cached["data"]
+
+    try:
+        base = f"https://api.alquran.cloud/v1/page/{page_number}"
+        with httpx.Client(timeout=10.0) as client:
+            r_ar = client.get(f"{base}/quran-uthmani")
+            r_fa = client.get(f"{base}/{translation_edition}")
+            r_aud = client.get(f"{base}/{selected_reciter}")
+            if r_ar.status_code == 200:
+                ar_ayahs = r_ar.json().get("data", {}).get("ayahs", [])
+                fa_ayahs = r_fa.json().get("data", {}).get("ayahs", []) if r_fa.status_code == 200 else []
+                aud_ayahs = r_aud.json().get("data", {}).get("ayahs", []) if r_aud.status_code == 200 else []
+                ayahs = []
+                surah_names = []
+                seen_surahs = set()
+                juz_num = 1
+                for i, ay in enumerate(ar_ayahs):
+                    surah_info = ay.get("surah") or {}
+                    surah_num = int(surah_info.get("number", 1))
+                    surah_name = surah_info.get("name", f"سوره {surah_num}")
+                    if surah_num not in seen_surahs:
+                        seen_surahs.add(surah_num)
+                        surah_names.append(surah_name.replace("سُورَةُ ", ""))
+                    if i == 0:
+                        juz_num = int(ay.get("juz", 1))
+                    fa_text = fa_ayahs[i].get("text", "") if i < len(fa_ayahs) else ""
+                    aud_url = _normalize_audio_url(
+                        aud_ayahs[i].get("audio", "") if i < len(aud_ayahs) else ""
+                    )
+                    ayahs.append(
+                        {
+                            "number": int(ay.get("number", i + 1)),
+                            "numberInSurah": int(ay["numberInSurah"]),
+                            "surahNumber": surah_num,
+                            "surahName": surah_name,
+                            "juz": int(ay.get("juz", juz_num)),
+                            "arabic": ay["text"],
+                            "translation": fa_text,
+                            "audio": aud_url,
+                        }
+                    )
+                payload = {
+                    "page": page_number,
+                    "juz": juz_num,
+                    "surahNames": surah_names,
+                    "translationEdition": translation_edition,
+                    "ayahs": ayahs,
+                }
+                db.quran_cache.update_one(
+                    {"key": cache_key},
+                    {"$set": {"key": cache_key, "data": payload, "updated_at": utc_now().isoformat()}},
+                    upsert=True,
+                )
+                return payload
+    except Exception:
+        pass
+
+    fallback = OFFLINE_SURAH_CONTENT[1]
+    return {
+        "page": page_number,
+        "juz": 1,
+        "surahNames": [fallback["persianName"]],
+        "translationEdition": translation_edition,
+        "ayahs": [
+            {**a, "surahNumber": 1, "surahName": fallback["name"], "juz": 1}
+            for a in fallback["ayahs"]
+        ],
+    }
