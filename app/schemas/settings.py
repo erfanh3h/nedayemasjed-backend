@@ -113,7 +113,7 @@ class FeatureSettings(BaseModel):
     zikr_phrase: str = "اللّهُمَّ صَلِّ عَلَی مُحَمَّدٍ وَ آلِ مُحَمَّدٍ"
     zikr_goal: int = 124000
     quran_enabled: bool = True
-    quran_translation: Literal["fa.makarem", "fa.ansarian"] = "fa.makarem"
+    quran_translation: Literal["fa.makarem"] = "fa.makarem"
     quran_default_surah: int = 1
     quran_show_audio: bool = True
     youth_enabled: bool = True

@@ -313,9 +313,7 @@ def get_quran_surah(
 ):
     if surah_number < 1 or surah_number > 114:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره سوره باید بین ۱ تا ۱۱۴ باشد.")
-    settings = get_site_settings(db, public_only=True)
-    selected_ed = edition or settings.get("features", {}).get("quran_translation", "fa.makarem")
-    return quran_service.get_surah_with_translation(db, surah_number, selected_ed, reciter or "ar.alafasy")
+    return quran_service.get_surah_with_translation(db, surah_number, "fa.makarem", reciter or "ar.alafasy")
 
 
 @router.get("/quran/page/{page_number}")
@@ -327,9 +325,7 @@ def get_quran_page(
 ):
     if page_number < 1 or page_number > 604:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره صفحه باید بین ۱ تا ۶۰۴ باشد.")
-    settings = get_site_settings(db, public_only=True)
-    selected_ed = edition or settings.get("features", {}).get("quran_translation", "fa.makarem")
-    return quran_service.get_page_with_translation(db, page_number, selected_ed, reciter or "ar.alafasy")
+    return quran_service.get_page_with_translation(db, page_number, "fa.makarem", reciter or "ar.alafasy")
 
 
 @router.get("/hadiths")

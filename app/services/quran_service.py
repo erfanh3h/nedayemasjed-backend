@@ -117,14 +117,19 @@ def _normalize_audio_url(url: str) -> str:
     return url or ""
 
 
+def _makarem_audio_url(surah_num: int, ayah_in_surah: int) -> str:
+    return f"https://everyayah.com/data/translations/Makarem_Kabiri_16Kbps/{surah_num:03d}{ayah_in_surah:03d}.mp3"
+
+
 def get_surah_with_translation(
     db: Database,
     surah_number: int,
     translation_edition: str = "fa.makarem",
     reciter: str = "ar.alafasy",
 ) -> Dict[str, Any]:
+    translation_edition = "fa.makarem"
     selected_reciter = reciter if reciter in ALLOWED_RECITERS else "ar.alafasy"
-    cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}_64"
+    cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}_v2_64"
     cached = db.quran_cache.find_one({"key": cache_key})
     if cached and cached.get("data"):
         return cached["data"]
@@ -147,12 +152,14 @@ def get_surah_with_translation(
                             if aud_ed and i < len(aud_ed.get("ayahs", []))
                             else ""
                         )
+                        ayah_num = int(ay["numberInSurah"])
                         ayahs.append(
                             {
-                                "numberInSurah": int(ay["numberInSurah"]),
+                                "numberInSurah": ayah_num,
                                 "arabic": ay["text"],
                                 "translation": fa_text,
                                 "audio": aud_url,
+                                "translationAudio": _makarem_audio_url(surah_number, ayah_num),
                             }
                         )
                     payload = {
@@ -172,7 +179,15 @@ def get_surah_with_translation(
         pass
 
     fallback = OFFLINE_SURAH_CONTENT.get(surah_number) or OFFLINE_SURAH_CONTENT[1]
-    return {**fallback, "translationEdition": translation_edition}
+    fb_num = int(fallback.get("number", surah_number))
+    return {
+        **fallback,
+        "translationEdition": translation_edition,
+        "ayahs": [
+            {**a, "translationAudio": _makarem_audio_url(fb_num, int(a["numberInSurah"]))}
+            for a in fallback["ayahs"]
+        ],
+    }
 
 
 def get_page_with_translation(
@@ -181,8 +196,9 @@ def get_page_with_translation(
     translation_edition: str = "fa.makarem",
     reciter: str = "ar.alafasy",
 ) -> Dict[str, Any]:
+    translation_edition = "fa.makarem"
     selected_reciter = reciter if reciter in ALLOWED_RECITERS else "ar.alafasy"
-    cache_key = f"page_{page_number}_{translation_edition}_{selected_reciter}_64"
+    cache_key = f"page_{page_number}_{translation_edition}_{selected_reciter}_v2_64"
     cached = db.quran_cache.find_one({"key": cache_key})
     if cached and cached.get("data"):
         return cached["data"]
@@ -214,16 +230,18 @@ def get_page_with_translation(
                     aud_url = _normalize_audio_url(
                         aud_ayahs[i].get("audio", "") if i < len(aud_ayahs) else ""
                     )
+                    ayah_num = int(ay["numberInSurah"])
                     ayahs.append(
                         {
                             "number": int(ay.get("number", i + 1)),
-                            "numberInSurah": int(ay["numberInSurah"]),
+                            "numberInSurah": ayah_num,
                             "surahNumber": surah_num,
                             "surahName": surah_name,
                             "juz": int(ay.get("juz", juz_num)),
                             "arabic": ay["text"],
                             "translation": fa_text,
                             "audio": aud_url,
+                            "translationAudio": _makarem_audio_url(surah_num, ayah_num),
                         }
                     )
                 payload = {
@@ -249,7 +267,13 @@ def get_page_with_translation(
         "surahNames": [fallback["persianName"]],
         "translationEdition": translation_edition,
         "ayahs": [
-            {**a, "surahNumber": 1, "surahName": fallback["name"], "juz": 1}
+            {
+                **a,
+                "surahNumber": 1,
+                "surahName": fallback["name"],
+                "juz": 1,
+                "translationAudio": _makarem_audio_url(1, int(a["numberInSurah"])),
+            }
             for a in fallback["ayahs"]
         ],
     }
