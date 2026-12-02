@@ -101,18 +101,30 @@ def list_surahs_meta(db: Database) -> List[Dict[str, Any]]:
     return OFFLINE_SURAHS_META
 
 
+ALLOWED_RECITERS = {
+    "ar.alafasy",
+    "ar.abdulbasitmurattal",
+    "ar.minshawi",
+    "ar.husary",
+    "ar.parhizgar",
+    "ar.mahermuaiqly",
+}
+
+
 def get_surah_with_translation(
     db: Database,
     surah_number: int,
     translation_edition: str = "fa.makarem",
+    reciter: str = "ar.alafasy",
 ) -> Dict[str, Any]:
-    cache_key = f"surah_{surah_number}_{translation_edition}"
+    selected_reciter = reciter if reciter in ALLOWED_RECITERS else "ar.alafasy"
+    cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}"
     cached = db.quran_cache.find_one({"key": cache_key})
     if cached and cached.get("data"):
         return cached["data"]
 
     try:
-        url = f"https://api.alquran.cloud/v1/surah/{surah_number}/editions/quran-uthmani,{translation_edition},ar.alafasy"
+        url = f"https://api.alquran.cloud/v1/surah/{surah_number}/editions/quran-uthmani,{translation_edition},{selected_reciter}"
         with httpx.Client(timeout=8.0) as client:
             resp = client.get(url)
             if resp.status_code == 200:

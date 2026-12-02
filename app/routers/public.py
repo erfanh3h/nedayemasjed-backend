@@ -308,13 +308,14 @@ def list_quran_surahs(db: Database = Depends(get_db)):
 def get_quran_surah(
     surah_number: int,
     edition: Optional[str] = None,
+    reciter: Optional[str] = None,
     db: Database = Depends(get_db),
 ):
     if surah_number < 1 or surah_number > 114:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره سوره باید بین ۱ تا ۱۱۴ باشد.")
     settings = get_site_settings(db, public_only=True)
     selected_ed = edition or settings.get("features", {}).get("quran_translation", "fa.makarem")
-    return quran_service.get_surah_with_translation(db, surah_number, selected_ed)
+    return quran_service.get_surah_with_translation(db, surah_number, selected_ed, reciter or "ar.alafasy")
 
 
 @router.get("/hadiths")
