@@ -124,6 +124,14 @@ def _makarem_audio_url(surah_num: int, ayah_in_surah: int) -> str:
     return f"https://everyayah.com/data/translations/Makarem_Kabiri_16Kbps/{surah_num:03d}{ayah_in_surah:03d}.mp3"
 
 
+def _bismillah_audio_url(reciter: str) -> str:
+    if reciter == "ar.minshawi":
+        return "https://cdn.islamic.network/quran/audio/128/ar.minshawi/1.mp3"
+    if reciter == "ar.parhizgar":
+        return "https://cdn.islamic.network/quran/audio/48/ar.parhizgar/1.mp3"
+    return f"https://cdn.islamic.network/quran/audio/64/{reciter}/1.mp3"
+
+
 def get_surah_with_translation(
     db: Database,
     surah_number: int,
@@ -135,7 +143,11 @@ def get_surah_with_translation(
     cache_key = f"surah_{surah_number}_{translation_edition}_{selected_reciter}_v2_64"
     cached = db.quran_cache.find_one({"key": cache_key})
     if cached and cached.get("data"):
-        return cached["data"]
+        data = dict(cached["data"])
+        if surah_number not in (1, 9):
+            data.setdefault("bismillahAudio", _bismillah_audio_url(selected_reciter))
+            data.setdefault("bismillahTranslationAudio", _makarem_audio_url(1, 1))
+        return data
 
     try:
         url = f"https://api.alquran.cloud/v1/surah/{surah_number}/editions/quran-uthmani,{translation_edition},{selected_reciter}"
@@ -170,6 +182,8 @@ def get_surah_with_translation(
                         "name": ar_ed.get("name", f"سوره {surah_number}"),
                         "persianName": ar_ed.get("name", "").replace("سُورَةُ ", ""),
                         "translationEdition": translation_edition,
+                        "bismillahAudio": _bismillah_audio_url(selected_reciter) if surah_number not in (1, 9) else "",
+                        "bismillahTranslationAudio": _makarem_audio_url(1, 1) if surah_number not in (1, 9) else "",
                         "ayahs": ayahs,
                     }
                     db.quran_cache.update_one(
