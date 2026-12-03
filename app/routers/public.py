@@ -328,6 +328,18 @@ def get_quran_page(
     return quran_service.get_page_with_translation(db, page_number, "fa.makarem", reciter or "ar.alafasy")
 
 
+@router.get("/sahifa/dua/{dua_number}")
+def get_sahifa_dua(dua_number: int, db: Database = Depends(get_db)):
+    if dua_number < 1 or dua_number > 54:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="شماره دعا باید بین ۱ تا ۵۴ باشد.")
+    return quran_service.get_sahifa_dua(db, dua_number)
+
+
+@router.post("/sahifa/sync")
+def sync_sahifa_duas(db: Database = Depends(get_db)):
+    return quran_service.sync_sahifa_duas(db)
+
+
 @router.get("/hadiths")
 def list_public_hadiths(db: Database = Depends(get_db)):
     items = _clean_list(list(db.hadiths.find({"is_active": True}).sort("created_at", -1)))

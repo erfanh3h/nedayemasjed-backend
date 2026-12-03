@@ -9,6 +9,7 @@ import uvicorn
 from app.core.config import get_settings
 from app.core.database import mongo_manager
 from app.core.seeder import seed_initial_data
+from app.services.quran_service import ensure_sahifa_duas_seeded
 from app.routers import admin, auth, payments, public
 
 settings = get_settings()
@@ -18,6 +19,7 @@ settings = get_settings()
 async def lifespan(app: FastAPI):
     db = mongo_manager.connect()
     seed_initial_data(db)
+    ensure_sahifa_duas_seeded(db)
     yield
     mongo_manager.close()
 

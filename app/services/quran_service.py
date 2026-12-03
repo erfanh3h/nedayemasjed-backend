@@ -1,6 +1,9 @@
 """Quran reader service with MongoDB caching and offline fallback for key Surahs."""
 
 from typing import Any, Dict, List
+import json
+from pathlib import Path
+import re
 import httpx
 from pymongo.database import Database
 
@@ -277,3 +280,223 @@ def get_page_with_translation(
             for a in fallback["ayahs"]
         ],
     }
+
+
+SAHIFA_SOURCE_URL = "https://www.duas.org/mobile/sahifa-sajjadia-index.html"
+
+SAHIFA_DEFAULT_AUDIOS: Dict[str, str] = {
+    "1": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-01praiseofgod.mp3",
+    "2": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-02blessingsuponprophet.mp3",
+    "3": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-03bearersofthrone.mp3",
+    "4": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-04blessingsonfollowers.mp3",
+    "5": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-05himselfguardianship.mp3",
+    "6": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-06morneve.mp3",
+    "7": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-07worrisometask.mp3",
+    "8": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-08refugehatefulthings.mp3",
+    "9": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-09forgiveness.mp3",
+    "10": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-10asylum.mp3",
+    "11": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-11goodoutcomes.mp3",
+    "12": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-12confessionrepentance.mp3",
+    "13": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-13seekingneeds.mp3",
+    "14": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-14hostility.mp3",
+    "15": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-15health.mp3",
+    "16": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-16pardon.mp3",
+    "17": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-17refugesatan.mp3",
+    "18": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-18requestgranted.mp3",
+    "19": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-19water.mp3",
+    "20": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-20makaremakhlaq.mp3",
+    "21": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-21sorrow.mp3",
+    "22": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-22hardship.mp3",
+    "23": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-23afiyatwellbeing.mp3",
+    "24": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-24parents.mp3",
+    "25": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-25children.mp3",
+    "26": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-26neighbors.mp3",
+    "27": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-27frontiers.mp3",
+    "28": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-28protection.mp3",
+    "29": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-29provision.mp3",
+    "30": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-30debts.mp3",
+    "31": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-31tawbarepentance.mp3",
+    "32": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-32nightprayer.mp3",
+    "33": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-33askingbest.mp3",
+    "34": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-34afflictedsin.mp3",
+    "35": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-35contentment.mp3",
+    "36": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-36thunder.mp3",
+    "37": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-37thanks.mp3",
+    "38": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-38pardon.mp3",
+    "39": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-39pardonmercy.mp3",
+    "40": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-40death.mp3",
+    "41": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-41protection.mp3",
+    "42": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-42qurancomplete.mp3",
+    "43": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-43moonsighting.mp3",
+    "44": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-44ramadhanbegin.mp3",
+    "45": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-45ramadhanfarewell.mp3",
+    "46": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-46fitrfriday.mp3",
+    "47": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-47arafa.mp3",
+    "48": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-48zuhafriday.mp3",
+    "49": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-49enemies.mp3",
+    "50": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-50fear.mp3",
+    "51": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-51pleading.mp3",
+    "52": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-52imploring.mp3",
+    "53": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-53abasing.mp3",
+    "54": "https://mp3.duas.org/Sahifa%20Sajjadia/sahifasajjadia-54worries.mp3",
+}
+
+
+def get_sahifa_audios(db: Database) -> Dict[str, Any]:
+    cached = db.quran_cache.find_one({"key": "sahifa_audios"})
+    if cached and isinstance(cached.get("items"), dict) and cached["items"]:
+        return {
+            "items": cached["items"],
+            "count": len(cached["items"]),
+            "source": cached.get("source", SAHIFA_SOURCE_URL),
+            "updated_at": cached.get("updated_at"),
+        }
+    return {
+        "items": SAHIFA_DEFAULT_AUDIOS,
+        "count": len(SAHIFA_DEFAULT_AUDIOS),
+        "source": SAHIFA_SOURCE_URL,
+        "updated_at": None,
+    }
+
+
+def sync_sahifa_audios(db: Database) -> Dict[str, Any]:
+    merged: Dict[str, str] = dict(SAHIFA_DEFAULT_AUDIOS)
+    synced_remote = False
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(SAHIFA_SOURCE_URL)
+            if resp.status_code == 200:
+                matches = re.findall(
+                    r"https?://[^\"'\s>]*sahifasajjadia-(\d{2})[^\"'\s>]*\.mp3",
+                    resp.text,
+                    re.IGNORECASE,
+                )
+                # Also extract full URLs
+                full_urls = re.findall(
+                    r"(https?://[^\"'\s>]*sahifasajjadia-(\d{2})[^\"'\s>]*\.mp3)",
+                    resp.text,
+                    re.IGNORECASE,
+                )
+                if full_urls:
+                    for url, num_str in full_urls:
+                        merged[str(int(num_str))] = url
+                    synced_remote = True
+                elif matches:
+                    synced_remote = True
+    except Exception:
+        pass
+
+    now_iso = utc_now().isoformat()
+    db.quran_cache.update_one(
+        {"key": "sahifa_audios"},
+        {
+            "$set": {
+                "key": "sahifa_audios",
+                "items": merged,
+                "source": SAHIFA_SOURCE_URL,
+                "synced_remote": synced_remote,
+                "updated_at": now_iso,
+            }
+        },
+        upsert=True,
+    )
+    return {
+        "items": merged,
+        "count": len(merged),
+        "synced_remote": synced_remote,
+        "source": SAHIFA_SOURCE_URL,
+        "updated_at": now_iso,
+    }
+
+
+SAHIFA_FULL_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "sahifa_full_data.json"
+
+
+def _load_sahifa_full_json() -> List[Dict[str, Any]]:
+    if not SAHIFA_FULL_DATA_PATH.exists():
+        return []
+    return json.loads(SAHIFA_FULL_DATA_PATH.read_text(encoding="utf-8"))
+
+
+def _fetch_remote_sahifa_audios() -> Dict[str, str]:
+    merged: Dict[str, str] = dict(SAHIFA_DEFAULT_AUDIOS)
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(SAHIFA_SOURCE_URL)
+            if resp.status_code == 200:
+                full_urls = re.findall(
+                    r"(https?://[^\"'\s>]*sahifasajjadia-(\d{2})[^\"'\s>]*\.mp3)",
+                    resp.text,
+                    re.IGNORECASE,
+                )
+                for url, num_str in full_urls:
+                    merged[str(int(num_str))] = url
+    except Exception:
+        pass
+    return merged
+
+
+def ensure_sahifa_duas_seeded(db: Database) -> None:
+    if db.sahifa_duas.count_documents({}) > 0:
+        return
+    items = _load_sahifa_full_json()
+    if not items:
+        return
+    now_iso = utc_now().isoformat()
+    for entry in items:
+        num = int(entry["number"])
+        db.sahifa_duas.update_one(
+            {"number": num},
+            {
+                "$set": {
+                    "id": num,
+                    "number": num,
+                    "audio_url": SAHIFA_DEFAULT_AUDIOS.get(str(num), ""),
+                    "verses": entry.get("verses", []),
+                    "updated_at": now_iso,
+                }
+            },
+            upsert=True,
+        )
+
+
+def sync_sahifa_duas(db: Database) -> Dict[str, Any]:
+    items = _load_sahifa_full_json()
+    audio_map = _fetch_remote_sahifa_audios()
+    now_iso = utc_now().isoformat()
+
+    for entry in items:
+        num = int(entry["number"])
+        db.sahifa_duas.update_one(
+            {"number": num},
+            {
+                "$set": {
+                    "id": num,
+                    "number": num,
+                    "audio_url": audio_map.get(str(num), ""),
+                    "verses": entry.get("verses", []),
+                    "updated_at": now_iso,
+                }
+            },
+            upsert=True,
+        )
+
+    return {
+        "count": len(items),
+        "updated_at": now_iso,
+    }
+
+
+def get_sahifa_dua(db: Database, dua_number: int) -> Dict[str, Any]:
+    doc = db.sahifa_duas.find_one({"number": dua_number}, {"_id": 0})
+    if not doc:
+        sync_sahifa_duas(db)
+        doc = db.sahifa_duas.find_one({"number": dua_number}, {"_id": 0})
+    if not doc:
+        return {
+            "id": dua_number,
+            "number": dua_number,
+            "audio_url": SAHIFA_DEFAULT_AUDIOS.get(str(dua_number), ""),
+            "verses": [],
+        }
+    return doc
