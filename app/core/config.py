@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "Nedayemasjed API"
     APP_VERSION: str = "1.0.0"
-    HOST: str = "0.0.0.0"
+    HOST: str = "127.0.0.1"
     PORT: int = 8000
     ENVIRONMENT: str = "development"
 
