@@ -1,7 +1,9 @@
 """Local media metadata schemas."""
 
-from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+from app.services.tag_service import normalize_tags
 
 MediaCategoryType = Literal[
     "general",
@@ -22,3 +24,11 @@ class MediaUpdateRequest(BaseModel):
     category: Optional[MediaCategoryType] = None
     description: Optional[str] = Field(default=None, max_length=400)
     is_public_gallery: Optional[bool] = None
+    tags: Optional[List[str]] = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        if v is None:
+            return None
+        return normalize_tags(v)

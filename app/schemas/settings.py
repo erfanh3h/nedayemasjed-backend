@@ -76,7 +76,7 @@ class ContactSettings(BaseModel):
     email: str = "info@nedayemasjed.ir"
     eitaa_id: str = "@nedayemasjed"
     eitaa_channel_url: str = "https://eitaa.com/nedayemasjed"
-    footer_text: str = "تمامی حقوق متعلق به پایگاه فرهنگی ندای مسجد می‌باشد."
+    footer_text: str = "تمامی حقوق متعلق به پایگاه فرهنگی ندای مسجد/ گروه فرهنگی تبلیغی امام سجاد علیه السلام می‌باشد."
 
 
 class PrayerTimesSettings(BaseModel):

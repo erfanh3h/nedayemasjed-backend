@@ -80,6 +80,7 @@ def enrich_event_status(
     out = _clean_doc(doc)
     out["is_registration_expired"] = is_registration_deadline_passed(out)
     out.setdefault("event_type", "registration")
+    out.setdefault("tags", [])
     out.setdefault("poll_question", "")
     out.setdefault("poll_options", [])
     out.setdefault("poll_allow_multiple", False)

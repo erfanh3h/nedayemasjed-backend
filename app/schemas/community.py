@@ -1,9 +1,10 @@
 """Schemas for mosque figures, youth hub, Basij programs, program enrollments, and daily hadiths."""
 
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
+from app.services.tag_service import normalize_tags
 
 
 class MosqueFigureUpsert(BaseModel):
@@ -32,8 +33,14 @@ class YouthProgramUpsert(BaseModel):
     action_label: str = Field(default="اعلام آمادگی / ثبت‌نام", max_length=60)
     action_url: str = Field(default="", max_length=250)
     linked_event_slug: str = Field(default="", max_length=220)
+    tags: List[str] = Field(default_factory=list)
     is_active: bool = True
     order: int = 0
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
 
 
 class BasijProgramUpsert(BaseModel):
@@ -48,8 +55,14 @@ class BasijProgramUpsert(BaseModel):
     action_label: str = Field(default="اعلام آمادگی / عضویت", max_length=60)
     action_url: str = Field(default="", max_length=250)
     linked_event_slug: str = Field(default="", max_length=220)
+    tags: List[str] = Field(default_factory=list)
     is_active: bool = True
     order: int = 0
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
 
 
 class ProgramEnrollRequest(BaseModel):
@@ -70,8 +83,14 @@ class HadithUpsert(BaseModel):
     text_ar: str = Field(default="", max_length=800)
     text_fa: str = Field(..., min_length=3, max_length=1000)
     source: str = Field(default="", max_length=200)
+    tags: List[str] = Field(default_factory=list)
     is_active: bool = True
     is_pinned_today: bool = False
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
 
 
 class DevotionalTextUpsert(BaseModel):
@@ -81,5 +100,11 @@ class DevotionalTextUpsert(BaseModel):
     text_ar: str = Field(default="", max_length=4000)
     text_fa: str = Field(..., min_length=3, max_length=5000)
     source: str = Field(default="", max_length=200)
+    tags: List[str] = Field(default_factory=list)
     order: int = 0
     is_active: bool = True
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)

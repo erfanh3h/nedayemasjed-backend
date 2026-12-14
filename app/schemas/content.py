@@ -1,7 +1,9 @@
 """News, announcements, and Eitaa-linked channel-style post schemas."""
 
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.services.tag_service import normalize_tags
 
 
 class PostAttachment(BaseModel):
@@ -32,6 +34,11 @@ class PostCreate(BaseModel):
     is_published: bool = True
     show_in_header: bool = False
 
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
+
 
 class PostUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=2, max_length=200)
@@ -46,3 +53,10 @@ class PostUpdate(BaseModel):
     is_pinned: Optional[bool] = None
     is_published: Optional[bool] = None
     show_in_header: Optional[bool] = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        if v is None:
+            return None
+        return normalize_tags(v)

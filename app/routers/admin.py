@@ -47,7 +47,7 @@ from app.schemas.payments import (
 from app.schemas.qa import FaqAdminUpsert
 from app.schemas.settings import SiteSettingsPatch
 from app.schemas.submissions import SubmissionUpdate
-from app.services import auth_service, backup_service, category_service, event_service, media_service, payment_service, report_service
+from app.services import auth_service, backup_service, category_service, event_service, media_service, payment_service, report_service, tag_service
 from app.services.audit_service import record_audit_log
 from app.services.settings_service import get_site_settings, update_site_settings
 
@@ -630,6 +630,7 @@ async def upload_cover_image(
     category: str = Form(default="covers"),
     title: str = Form(default=""),
     is_public_gallery: bool = Form(default=False),
+    tags: str = Form(default=""),
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
@@ -653,6 +654,7 @@ async def upload_cover_image(
         description="آپلود مستقیم تصویر از فرم پنل مدیریت",
         is_public_gallery=is_public_gallery,
         uploaded_by=admin["username"],
+        tags=tag_service.normalize_tags(tags),
     )
     record_audit_log(
         db,
@@ -671,6 +673,7 @@ async def upload_admin_form_file(
     category: str = Form(default="attachments"),
     title: str = Form(default=""),
     is_public_gallery: bool = Form(default=False),
+    tags: str = Form(default=""),
     admin: Dict[str, Any] = Depends(get_current_admin),
     db: Database = Depends(get_db),
 ):
@@ -686,6 +689,7 @@ async def upload_admin_form_file(
         is_public_gallery=is_public_gallery,
         uploaded_by=admin["username"],
         allow_any_file=True,
+        tags=tag_service.normalize_tags(tags),
     )
     record_audit_log(
         db,
@@ -706,6 +710,7 @@ async def upload_media(
     description: str = Form(default=""),
     is_public_gallery: bool = Form(default=True),
     allow_any_file: bool = Form(default=True),
+    tags: str = Form(default=""),
     admin: Dict[str, Any] = Depends(require_permission("media.manage")),
     db: Database = Depends(get_db),
 ):
@@ -718,6 +723,7 @@ async def upload_media(
         is_public_gallery=is_public_gallery,
         uploaded_by=admin["username"],
         allow_any_file=allow_any_file,
+        tags=tag_service.normalize_tags(tags),
     )
     record_audit_log(db, admin, "upload_media", "media", doc["id"], {"filename": doc["original_filename"]})
     return doc
@@ -1611,3 +1617,14 @@ def delete_admin_category(
     res = category_service.delete_category(db, category_id)
     record_audit_log(db, admin, "delete_category", "category", category_id)
     return res
+
+
+# ----------------- Hashtags Directory (Admin Suggestions) -----------------
+
+
+@router.get("/tags")
+def list_admin_tags(
+    admin: Dict[str, Any] = Depends(get_current_admin),
+    db: Database = Depends(get_db),
+):
+    return {"items": tag_service.collect_all_tags(db, include_unpublished=True, limit=150)}

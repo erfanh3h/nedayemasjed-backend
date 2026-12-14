@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, ImageOps
 from pymongo.database import Database
@@ -15,6 +15,7 @@ from pymongo.database import Database
 from app.core.config import get_settings
 from app.core.security import utc_now
 from app.schemas.common import new_id
+from app.services.tag_service import normalize_tags
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +257,7 @@ async def save_media_file(
     is_public_gallery: bool = True,
     uploaded_by: str = "admin",
     allow_any_file: bool = False,
+    tags: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     settings = get_settings()
     orig_name = file.filename or "upload.bin"
@@ -316,6 +318,7 @@ async def save_media_file(
         "compression_note": compression_note,
         "category": category,
         "description": description.strip(),
+        "tags": normalize_tags(tags or []),
         "is_public_gallery": is_public_gallery,
         "uploaded_by": uploaded_by,
         "created_at": utc_now().isoformat(),

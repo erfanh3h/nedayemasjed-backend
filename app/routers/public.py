@@ -14,7 +14,7 @@ from app.schemas.community import ProgramEnrollRequest
 from app.schemas.events import EventRegistrationRequest, PollVoteRequest
 from app.schemas.qa import FaqAskRequest
 from app.schemas.submissions import SubmissionCreate
-from app.services import category_service, event_service, payment_service, quran_service, report_service, resolve_actor
+from app.services import category_service, event_service, payment_service, quran_service, report_service, resolve_actor, tag_service
 from app.services.media_service import save_public_upload_bytes
 from app.services.settings_service import get_site_settings
 
@@ -104,6 +104,22 @@ def list_public_categories(
     return category_service.list_all_categories(db, scope=scope)
 
 
+@router.get("/tags")
+def list_public_tags(
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Database = Depends(get_db),
+):
+    return {"items": tag_service.collect_all_tags(db, include_unpublished=False, limit=limit)}
+
+
+@router.get("/tags/{tag}")
+def get_public_tag_items(
+    tag: str,
+    db: Database = Depends(get_db),
+):
+    return tag_service.find_items_by_tag(db, tag)
+
+
 @router.get("/settings")
 def public_settings(db: Database = Depends(get_db)):
     settings = get_site_settings(db, public_only=True)
@@ -145,7 +161,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
             .limit(8)
         )
     )
-    faqs = _clean_list(
+    faqs = _sanitize_public_faqs(
         list(
             db.faqs.find({"is_published": True})
             .sort([("is_featured", -1), ("created_at", -1)])
@@ -161,6 +177,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
     )
     daily_hadith = _select_daily_hadith(db)
     zikr_doc = _ensure_zikr_state(db, settings)
+    popular_tags = tag_service.collect_all_tags(db, include_unpublished=False, limit=16)
     return {
         "settings": settings,
         "header_highlights": header_highlights,
@@ -171,6 +188,7 @@ def public_home_bundle(db: Database = Depends(get_db)):
         "faqs": faqs,
         "figures": figures,
         "daily_hadith": daily_hadith,
+        "popular_tags": popular_tags,
         "zikr_count": int(zikr_doc.get("count", 0)),
         "zikr_goal": int(zikr_doc.get("goal", 124000)),
         "zikr_completed_cycles": int(zikr_doc.get("completed_cycles", 0)),
@@ -184,23 +202,30 @@ def list_public_figures(db: Database = Depends(get_db)):
 
 
 @router.get("/youth")
-def get_public_youth_hub(category: Optional[str] = None, db: Database = Depends(get_db)):
+def get_public_youth_hub(
+    category: Optional[str] = None,
+    tag: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
     settings = get_site_settings(db, public_only=True)
     query: Dict[str, Any] = {"is_active": True}
     if category:
         query["category"] = category
+    tag_cond = tag_service.build_tag_filter(tag) if tag else None
+    if tag_cond:
+        query.update(tag_cond)
     programs = _clean_list(list(db.youth_programs.find(query).sort("order", 1)))
     linked_slugs = [str(p.get("linked_event_slug") or "").strip() for p in programs if p.get("linked_event_slug")]
     event_or: List[Dict[str, Any]] = [{"category": "youth"}]
     if linked_slugs:
         event_or.append({"slug": {"$in": linked_slugs}})
-    youth_events = _clean_list(
-        list(
-            db.events.find({"status": "published", "$or": event_or})
-            .sort("created_at", -1)
-            .limit(12)
-        )
-    )
+    event_query: Dict[str, Any] = {"status": "published", "$or": event_or}
+    if tag_cond:
+        event_query.update(tag_cond)
+    youth_events = [
+        event_service.enrich_event_status(e, db=db)
+        for e in db.events.find(event_query).sort("created_at", -1).limit(12)
+    ]
     return {
         "config": {
             "enabled": settings.get("features", {}).get("youth_enabled", True),
@@ -214,23 +239,30 @@ def get_public_youth_hub(category: Optional[str] = None, db: Database = Depends(
 
 
 @router.get("/basij")
-def get_public_basij_hub(category: Optional[str] = None, db: Database = Depends(get_db)):
+def get_public_basij_hub(
+    category: Optional[str] = None,
+    tag: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
     settings = get_site_settings(db, public_only=True)
     query: Dict[str, Any] = {"is_active": True}
     if category:
         query["category"] = category
+    tag_cond = tag_service.build_tag_filter(tag) if tag else None
+    if tag_cond:
+        query.update(tag_cond)
     programs = _clean_list(list(db.basij_programs.find(query).sort("order", 1)))
     linked_slugs = [str(p.get("linked_event_slug") or "").strip() for p in programs if p.get("linked_event_slug")]
     event_or: List[Dict[str, Any]] = [{"category": "basij"}]
     if linked_slugs:
         event_or.append({"slug": {"$in": linked_slugs}})
-    basij_events = _clean_list(
-        list(
-            db.events.find({"status": "published", "$or": event_or})
-            .sort("created_at", -1)
-            .limit(12)
-        )
-    )
+    event_query: Dict[str, Any] = {"status": "published", "$or": event_or}
+    if tag_cond:
+        event_query.update(tag_cond)
+    basij_events = [
+        event_service.enrich_event_status(e, db=db)
+        for e in db.events.find(event_query).sort("created_at", -1).limit(12)
+    ]
     return {
         "config": {
             "enabled": settings.get("features", {}).get("basij_enabled", True),
@@ -366,6 +398,7 @@ async def upload_public_attachment(
 @router.get("/posts")
 def list_public_posts(
     category: Optional[str] = None,
+    tag: Optional[str] = None,
     q: Optional[str] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -376,10 +409,15 @@ def list_public_posts(
     query: Dict[str, Any] = {"is_published": True}
     if category:
         query["category"] = category
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
     if q:
         query["$or"] = [
             {"title": {"$regex": q, "$options": "i"}},
             {"summary": {"$regex": q, "$options": "i"}},
+            {"tags": {"$regex": q, "$options": "i"}},
         ]
     date_cond = report_service.build_created_at_range_filter(from_date, to_date)
     if date_cond:
@@ -433,6 +471,7 @@ def get_public_post(slug_or_id: str, request: Request, db: Database = Depends(ge
 @router.get("/events")
 def list_public_events(
     category: Optional[str] = None,
+    tag: Optional[str] = None,
     event_type: Optional[str] = None,
     requires_auth: Optional[bool] = None,
     from_date: Optional[str] = None,
@@ -443,6 +482,10 @@ def list_public_events(
     query: Dict[str, Any] = {"status": {"$in": ["published", "closed"]}}
     if category:
         query["category"] = category
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
     if event_type == "registration":
         query["$or"] = [{"event_type": "registration"}, {"event_type": {"$exists": False}}]
     elif event_type:
@@ -509,11 +552,19 @@ def vote_event_poll(
 
 
 @router.get("/campaigns")
-def list_public_campaigns(category: Optional[str] = None, db: Database = Depends(get_db)):
+def list_public_campaigns(
+    category: Optional[str] = None,
+    tag: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
     payment_service.release_expired_gateway_reservations(db)
     query: Dict[str, Any] = {"is_active": True}
     if category:
         query["category"] = category
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
     items = [
         payment_service.enrich_campaign_capacity(c)
         for c in db.campaigns.find(query).sort([("is_featured", -1), ("created_at", -1)])
@@ -545,6 +596,7 @@ def recent_public_donations(limit: int = Query(default=10, ge=1, le=30), db: Dat
 def list_public_media(
     media_type: Optional[str] = None,
     category: Optional[str] = None,
+    tag: Optional[str] = None,
     limit: int = Query(default=30, ge=1, le=100),
     db: Database = Depends(get_db),
 ):
@@ -553,6 +605,10 @@ def list_public_media(
         query["media_type"] = media_type
     if category:
         query["category"] = category
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
     items = _clean_list(list(db.media_files.find(query).sort("created_at", -1).limit(limit)))
     return {"items": items}
 
@@ -727,12 +783,37 @@ def pledge_global_khatm(req: KhatmPledgeRequest, db: Database = Depends(get_db))
     return out
 
 
+def _sanitize_public_faq(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Strip private user fields (mobile, user_id) and hide asked_by unless explicitly shared."""
+    cleaned = dict(doc)
+    cleaned.pop("_id", None)
+    cleaned.pop("mobile", None)
+    cleaned.pop("user_id", None)
+    show_name = bool(cleaned.get("show_asker_name"))
+    asked_by = (cleaned.get("asked_by") or "").strip()
+    cleaned["show_asker_name"] = show_name
+    cleaned["asked_by"] = asked_by if (show_name and asked_by and asked_by != "ناشناس") else None
+    return cleaned
+
+
+def _sanitize_public_faqs(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [_sanitize_public_faq(item) for item in items]
+
+
 @router.get("/faqs")
-def list_public_faqs(category: Optional[str] = None, db: Database = Depends(get_db)):
+def list_public_faqs(
+    category: Optional[str] = None,
+    tag: Optional[str] = None,
+    db: Database = Depends(get_db),
+):
     query: Dict[str, Any] = {"is_published": True}
     if category:
         query["category"] = category
-    items = _clean_list(list(db.faqs.find(query).sort([("is_featured", -1), ("created_at", -1)])))
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
+    items = _sanitize_public_faqs(list(db.faqs.find(query).sort([("is_featured", -1), ("created_at", -1)])))
     return {"items": items}
 
 
@@ -742,29 +823,34 @@ def ask_public_question(
     user: Optional[Dict[str, Any]] = Depends(get_optional_user),
     db: Database = Depends(get_db),
 ):
-    actor_type, user_id, full_name, mobile = resolve_actor(
-        user=user,
-        guest_name=req.guest_name,
-        guest_mobile=req.guest_mobile,
-        require_auth=False,
-        allow_guest=True,
-    )
+    if user:
+        actor_type = "user"
+        user_id = user["id"]
+        full_name = user["full_name"]
+        mobile = user["mobile"]
+    else:
+        actor_type = "guest"
+        user_id = None
+        full_name = (req.guest_name or "").strip() or "ناشناس"
+        mobile = req.guest_mobile or ""
+
     doc = {
         "id": new_id("faq"),
         "question": req.question.strip(),
         "answer": "",
         "category": req.category.strip() or "احکام و معارف",
+        "tags": [],
         "actor_type": actor_type,
         "user_id": user_id,
         "asked_by": full_name,
         "mobile": mobile,
+        "show_asker_name": bool(req.show_asker_name),
         "is_published": False,
         "is_featured": False,
         "created_at": utc_now().isoformat(),
     }
     db.faqs.insert_one(doc)
-    doc.pop("_id", None)
-    return {"faq": doc}
+    return {"faq": _sanitize_public_faq(doc)}
 
 
 @router.post("/submissions")
@@ -854,12 +940,17 @@ def get_public_transparency(
 def list_public_devotional_texts(
     collection: Optional[str] = None,
     q: Optional[str] = None,
+    tag: Optional[str] = None,
     db: Database = Depends(get_db),
 ):
     """Return devotional texts (Nahj al-Balagha, Sahifa Sajjadiya, Mafatih al-Jinan) managed in admin."""
     query: Dict[str, Any] = {"is_active": True}
     if collection in ("nahj", "sahifa", "mafatih"):
         query["collection"] = collection
+    if tag:
+        tag_cond = tag_service.build_tag_filter(tag)
+        if tag_cond:
+            query.update(tag_cond)
     if q:
         query["$or"] = [
             {"title": {"$regex": q.strip(), "$options": "i"}},

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
+from app.services.tag_service import normalize_tags
 
 
 class CustomFieldSchema(BaseModel):
@@ -40,6 +41,7 @@ class EventCreate(BaseModel):
     price_toman: int = Field(default=0, ge=0)
     action_label: str = Field(default="ثبت‌نام در رویداد", max_length=80)
     cover_image_url: str = ""
+    tags: List[str] = Field(default_factory=list)
     custom_fields: List[CustomFieldSchema] = Field(default_factory=list)
     poll_question: str = Field(default="", max_length=400)
     poll_options: List[PollOptionSchema] = Field(default_factory=list)
@@ -48,6 +50,11 @@ class EventCreate(BaseModel):
     status: Literal["published", "draft", "closed"] = "published"
     is_featured: bool = False
     show_in_header: bool = False
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
 
 
 class EventUpdate(BaseModel):
@@ -67,6 +74,7 @@ class EventUpdate(BaseModel):
     price_toman: Optional[int] = Field(default=None, ge=0)
     action_label: Optional[str] = None
     cover_image_url: Optional[str] = None
+    tags: Optional[List[str]] = None
     custom_fields: Optional[List[CustomFieldSchema]] = None
     poll_question: Optional[str] = Field(default=None, max_length=400)
     poll_options: Optional[List[PollOptionSchema]] = None
@@ -75,6 +83,13 @@ class EventUpdate(BaseModel):
     status: Optional[Literal["published", "draft", "closed"]] = None
     is_featured: Optional[bool] = None
     show_in_header: Optional[bool] = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        if v is None:
+            return None
+        return normalize_tags(v)
 
 
 class PollVoteRequest(BaseModel):

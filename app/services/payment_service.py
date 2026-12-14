@@ -59,6 +59,7 @@ def enrich_campaign_capacity(campaign: Dict[str, Any]) -> Dict[str, Any]:
     collected = max(0, int(out.get("collected_amount_toman") or 0))
     reserved = max(0, int(out.get("reserved_amount_toman") or 0))
     out["is_unlimited"] = is_unlimited
+    out.setdefault("tags", [])
     out["goal_amount_toman"] = goal
     out["collected_amount_toman"] = collected
     out["reserved_amount_toman"] = reserved

@@ -40,7 +40,7 @@ def default_site_settings() -> Dict[str, Any]:
             HomeSectionItem(id="sec_zikr", type="zikr_counter", title="صلوات‌شمار جمعی", subtitle="همراهی در ذکر جمعی نمازگزاران", enabled=True, order=7, limit=1),
             HomeSectionItem(id="sec_media", type="media_showcase", title="آرشیو صوت، تصویر و سخنرانی", subtitle="برگزیده فایل‌های رسانه‌ای مسجد", enabled=True, order=8, limit=4),
             HomeSectionItem(id="sec_figures", type="mosque_figures", title="امام جماعت، هیئت امنا و مسئولین مسجد", subtitle="جهت ارتباط مستقیم و هماهنگی برنامه‌ها", enabled=True, order=9, limit=6),
-            HomeSectionItem(id="sec_qa", type="qa_highlights", title="پرسش و پاسخ شرعی و فرهنگی", subtitle="پاسخ به سوالات متداول و ارسال پرسش جدید", enabled=True, order=10, limit=4),
+            HomeSectionItem(id="sec_qa", type="qa_highlights", title="پرسش و پاسخ", subtitle="پاسخ به سوالات متداول و ارسال پرسش جدید", enabled=True, order=10, limit=4),
         ],
         campaign_categories=[
             CampaignCategoryItem(id="cat_1", label="کمک مومنانه و خیریه", order=1),
@@ -112,6 +112,14 @@ def _merge_defaults(doc: Dict[str, Any]) -> Dict[str, Any]:
 
     merged_contact = dict(defaults["contact"])
     merged_contact.update(doc.get("contact") or {})
+    if merged_contact.get("footer_text") in (
+        "",
+        None,
+        "تمامی حقوق متعلق به پایگاه فرهنگی ندای مسجد می‌باشد.",
+        "تمامی حقوق متعلق به پایگاه فرهنگی ندای مسجد است.",
+        "تمامی حقوق متعلق به ندای مسجد است.",
+    ):
+        merged_contact["footer_text"] = defaults["contact"]["footer_text"]
     doc["contact"] = merged_contact
 
     # Ensure /quran and /transparency nav links are present if not yet added

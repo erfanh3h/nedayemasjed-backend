@@ -126,6 +126,7 @@ def seed_initial_data(db: Database) -> None:
                 "price_toman": 0,
                 "action_label": "ثبت حضور در مراسم",
                 "cover_image_url": "",
+                "tags": ["دعای توسل", "برنامه هفتگی", "سخنرانی"],
                 "custom_fields": [
                     {
                         "name": "companions_count",
@@ -159,6 +160,7 @@ def seed_initial_data(db: Database) -> None:
                 "price_toman": 0,
                 "action_label": "ثبت درخواست خادمی",
                 "cover_image_url": "",
+                "tags": ["خادمی", "داوطلبی", "ندای مسجد"],
                 "custom_fields": [
                     {
                         "name": "committee",
@@ -192,6 +194,7 @@ def seed_initial_data(db: Database) -> None:
                 "price_toman": 150000,
                 "action_label": "ثبت‌نام و پرداخت شهریه",
                 "cover_image_url": "",
+                "tags": ["قرآنی", "نوجوانان", "آموزش"],
                 "custom_fields": [
                     {
                         "name": "age_group",
@@ -220,6 +223,7 @@ def seed_initial_data(db: Database) -> None:
                 "description": "تامین سبدهای معیشتی و کمک‌های فوری برای خانواده‌های کم‌برخوردار تحت پوشش مسجد.",
                 "category": "کمک مومنانه و خیریه",
                 "cover_image_url": "",
+                "tags": ["کمک مومنانه", "خیریه"],
                 "goal_amount_toman": 50000000,
                 "collected_amount_toman": 18500000,
                 "preset_amounts": [50000, 100000, 250000, 500000],
@@ -237,6 +241,7 @@ def seed_initial_data(db: Database) -> None:
                 "description": "مشارکت در بهبود تجهیزات صوتی شبستان و آماده‌سازی سالن جلسات نوجوانان.",
                 "category": "عمران و تجهیز مسجد",
                 "cover_image_url": "",
+                "tags": ["عمران مسجد", "نوجوانان"],
                 "goal_amount_toman": 30000000,
                 "collected_amount_toman": 9200000,
                 "preset_amounts": [100000, 300000, 500000, 1000000],
@@ -390,6 +395,7 @@ def seed_initial_data(db: Database) -> None:
                     "mentor_name": "حجت‌الاسلام کریمی",
                     "badge": "هفتگی",
                     "cover_image_url": "",
+                    "tags": ["نوجوانان", "برنامه هفتگی", "قرآنی"],
                     "action_label": "مشاهده رویدادها",
                     "action_url": "/events",
                     "is_active": True,
@@ -610,6 +616,7 @@ def seed_initial_data(db: Database) -> None:
                     "coordinator_name": "مسئول جهادی پایگاه",
                     "badge": "جهادی",
                     "cover_image_url": "",
+                    "tags": ["کمک مومنانه", "جهادی", "خیریه"],
                     "action_label": "ثبت آمادگی جهادی",
                     "action_url": "",
                     "linked_event_slug": "",

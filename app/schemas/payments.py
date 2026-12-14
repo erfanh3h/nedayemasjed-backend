@@ -4,6 +4,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import normalize_mobile
+from app.services.tag_service import normalize_tags
 
 
 class CampaignCreate(BaseModel):
@@ -19,6 +20,12 @@ class CampaignCreate(BaseModel):
     is_active: bool = True
     is_featured: bool = False
     show_in_header: bool = False
+    tags: List[str] = Field(default_factory=list)
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        return normalize_tags(v)
 
 
 class CampaignUpdate(BaseModel):
@@ -28,12 +35,21 @@ class CampaignUpdate(BaseModel):
     category: Optional[str] = Field(default=None, min_length=1, max_length=60)
     cover_image_url: Optional[str] = None
     goal_amount_toman: Optional[int] = Field(default=None, ge=0)
+    collected_amount_toman: Optional[int] = Field(default=None, ge=0)
     is_unlimited: Optional[bool] = None
     preset_amounts: Optional[List[int]] = None
     allow_guest: Optional[bool] = None
     is_active: Optional[bool] = None
     is_featured: Optional[bool] = None
     show_in_header: Optional[bool] = None
+    tags: Optional[List[str]] = None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _clean_tags(cls, v):
+        if v is None:
+            return None
+        return normalize_tags(v)
 
 
 class PaymentInitiateRequest(BaseModel):
